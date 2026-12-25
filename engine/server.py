@@ -210,10 +210,12 @@ def program_of(pid):
 
 
 def is_engine(pid):
-    """Does this number belong to the same Python as ours? The answer on the port alone is no proof."""
-    ours = {os.path.dirname(os.path.realpath(p)) for p in (sys.executable, getattr(sys, "_base_executable", None)) if p}
+    """Is the program behind this number the same Python as ours? The answer on the port alone is no proof."""
+    ours = {os.path.realpath(p) for p in (sys.executable, getattr(sys, "_base_executable", None)) if p}
+    if os.name == "nt":                       # the hidden engine runs in pythonw.exe
+        ours |= {os.path.join(os.path.dirname(p), name) for p in ours for name in ("python.exe", "pythonw.exe")}
     program = program_of(pid)
-    return bool(program) and os.path.basename(program).lower() in ("python.exe", "pythonw.exe") + (() if os.name == "nt" else (os.path.basename(program),)) and os.path.normcase(os.path.dirname(os.path.realpath(program))) in {os.path.normcase(d) for d in ours}
+    return bool(program) and os.path.normcase(os.path.realpath(program)) in {os.path.normcase(p) for p in ours}
 
 
 def listening(port):

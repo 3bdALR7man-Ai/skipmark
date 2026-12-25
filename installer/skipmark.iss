@@ -371,11 +371,13 @@ begin
   begin
     try
       repeat
-        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (Found.Name <> '.') and (Found.Name <> '..') then
+        { $400: a link to a folder somewhere else is never followed }
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (Found.Attributes and $400 = 0) and (Found.Name <> '.') and (Found.Name <> '..') then
+        begin
           if Found.Name = '__pycache__' then
-            DelTree(Dir + '\' + Found.Name, True, True, True)
-          else
-            Tidy(Dir + '\' + Found.Name);
+            DelTree(Dir + '\__pycache__\*.pyc', False, True, False);
+          Tidy(Dir + '\' + Found.Name);
+        end;
       until not FindNext(Found);
     finally
       FindClose(Found);

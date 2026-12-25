@@ -21,9 +21,9 @@ from credits import find_credits, refined_credits
 from intro import CACHE, LAG, STEP, NoSound, compare, consensus, exact_runs, fingerprint
 from media import duration_of
 from refine import opening_edge
-from shared import opening_last, opening_pairs, opening_start, same_opening
+from shared import opening_last, opening_pairs, opening_start, own_picture, same_opening
 
-VERSION = 14                   # part of the cache key: raise it when results can change
+VERSION = 15                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -157,6 +157,9 @@ def find_intro(path, dur, a, others):
         t2, w2 = opening_edge(path, seen, "end", dur, exact=True, pairs=pairs)
         if w2 != "picture":
             t1, w1 = t2, "shared " + w2
+    elif seen is not None and t1 > seen + 0.7 and own_picture(path, seen, t1):
+        t1, w1 = opening_edge(path, seen, "end", dur, exact=True, pairs=pairs)      # the music goes on over the first scene
+        w1 = "own picture " + w1
     if t1 - t0 < 12:
         return None
     return {"start": round(float(t0), 3), "end": round(float(t1), 3), "confidence": "high" if share >= 0.6 else "medium",
@@ -263,7 +266,7 @@ def analyze(path, force=False, credits=True, refine=False, intros=True):
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(result, f, ensure_ascii=False, indent=1)
                 os.replace(tmp, store)
-                for part in ("", "i", "c") if force else ():       # asked again on purpose: older answers must not come back
+                for part in () if not force else ("i", "c") if store == full else ("",):       # older answers must not come back
                     old = cache_file(path, near, refine, part)
                     if old != store and os.path.exists(old):
                         os.remove(old)

@@ -121,13 +121,13 @@ def steady(tape, t):
     return tape.at(t)[0] >= CARD and max(tape.at(t - 1)[0], tape.at(t + 1)[0]) >= CARD
 
 
-def has_card(tape, a, b):
-    """Text that stays for some seconds, or a plain card that does. A black moment, a dark shot or one sign proves nothing."""
-    text = plain = 0
-    for t in range(int(a), int(b)):
-        text += steady(tape, t)
-        plain = plain + 1 if BLACK_ENT < tape.at(t)[1] <= CARD_ENT else 0
-        if text >= 4 or plain >= 8:
+def has_card(tape, a, b, need=3):
+    """Names that keep coming: `need` readings with text on a plain card within 20 seconds, or twice as many over a picture,
+    because a sign in the story stays for some seconds too. Black, a dark shot or music alone prove nothing."""
+    hits = [t for t in range(int(a), int(b)) if steady(tape, t)]
+    for k, t in enumerate(hits):
+        near = [x for x in hits[k:] if x < t + 20]
+        if len(near) >= 2 * need or sum(tape.at(x)[1] <= CARD_ENT for x in near) >= need:
             return True
     return False
 
@@ -147,7 +147,7 @@ def follow_music(tape, card, runs):
     if music is None:
         return card
     later = first_card(tape, music, max_cuts=0)        # the music marks the place, so the first story cut ends the walk
-    if not has_card(tape, later, later + 40):
+    if not has_card(tape, later, later + 40, need=6):
         return card                                    # only music there, no credits
     cuts = sum(story_cut(tape, t) for t in range(int(card) + 1, int(later)))
     return later if later > card and cuts >= 2 else card
@@ -247,6 +247,22 @@ def closing_picture(path, dur, me, near, guess, card, logo):
     return t if abs(t - at) <= 0.6 else at
 
 
+def story(tape, t):
+    return tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT
+
+
+def scene_between(tape, start, end, least=6):
+    """First second of a scene between the credits: `least` seconds of picture without any text, after the first name. Or None."""
+    span = range(int(start), int(end))
+    first = next((t for t in span if steady(tape, t)), None)
+    run = 0
+    for t in span if first is None else range(first, int(end)):
+        run = run + 1 if first is not None and story(tape, t) else 0
+        if run == least:
+            return float(t - least + 1)
+    return None
+
+
 def real_end(tape, start, end, dur):
     """The first detector stretches credits that stop shortly before the end to the end of the file.
     A last scene without any text there belongs to the story."""
@@ -256,19 +272,13 @@ def real_end(tape, start, end, dur):
     have = [t for t in tape.data if t >= dur - 5]
     if not have:
         return end
-    def story(t):
-        return tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT
-
     last = max(have)
     while last > start and tape.at(last)[0] < FAINT and tape.at(last)[1] <= BLACK_ENT:      # the file closes with black
         last -= 1
-    logo = last
-    while logo > start and last - logo < 8 and not story(logo):                             # or with the logo of a maker
-        logo -= 1
-    t = logo
-    while t >= start and story(t):
+    t = last
+    while t >= start and story(tape, t):
         t -= 1
-    return float(t + 1) if logo - t >= (4 if logo == last else 8) and t >= start else end
+    return float(t + 1) if last - t >= 4 and t >= start else end
 
 
 def refined_credits(path, dur, runs, me=None, near=()):
@@ -290,24 +300,27 @@ def refined_credits(path, dur, runs, me=None, near=()):
     logo = logo_mask(path, dur)
     tape = Tape(path, dur, logo)
     card = first_card(tape, start, 40 if raw is not None else 90)
+    if raw is None:                                    # a dark shot where the music starts is not the card
+        text = next((t for t in range(int(card), int(music) + 3) if steady(tape, t)), None)
+        if text is not None and text - card > BRIDGE:
+            card = first_card(tape, text)
     if abs(card - start) > 1:
         method += "+cards"
-    if raw is not None:
-        later = follow_music(tape, card, runs)
-        if later > card:
-            card, method = later, method + "+music"
-    shared = closing_picture(path, dur, me, near, raw if raw is not None else start, card, logo) if me and len(near) >= 2 else None
-    if raw is None and shared is None and (card > music or not has_card(tape, min(start, card), music + 3)):
-        return None                                    # the same music and nothing else: it may play under a scene
-    if shared is None:
-        t, why = snap(path, card, "start", dur)
-    else:
-        t, why = shared, "shared picture"
-    if end - t < 3:
-        end = dur
-    end = real_end(tape, t, end, dur)
-    if end - t < 3:
-        return None                                    # a card of a moment with the story going on after it
-    agree = any(abs(r[0] - t) <= 20 or r[0] <= t <= r[1] for r in runs)
-    return {"start": round(float(t), 3), "end": round(float(end), 3), "confidence": "high" if agree and raw is not None else "medium",
-            "method": f"{method}+{why}", "plex_style": raw}
+
+    def finish(card, method, end):
+        shared = closing_picture(path, dur, me, near, raw if raw is not None else start, card, logo) if me and len(near) >= 2 else None
+        if raw is None and shared is None and (card > music or not has_card(tape, min(start, card), music + 3)):
+            return None                                # the same music and nothing else: it may play under a scene
+        t, why = snap(path, card, "start", dur) if shared is None else (shared, "shared picture")
+        if end - t < 3 and has_card(tape, t, t + 20):
+            end = dur
+        scene = scene_between(tape, t, end)
+        end = real_end(tape, t, end, dur) if scene is None else scene
+        if end - t < 3:
+            return None                                # a card of a moment with the story going on after it
+        agree = any(abs(r[0] - t) <= 20 or r[0] <= t <= r[1] for r in runs)
+        return {"start": round(float(t), 3), "end": round(float(end), 3), "confidence": "high" if agree and raw is not None else "medium",
+                "method": f"{method}+{why}", "plex_style": raw}
+
+    later = follow_music(tape, card, runs) if raw is not None else card
+    return (later > card and finish(later, method + "+music", dur)) or finish(card, method, end)

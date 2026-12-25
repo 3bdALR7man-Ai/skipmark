@@ -188,6 +188,11 @@ def opening_last(path, at, pairs):
     return min(found, lo + (both[-1] + 1) / FPS) if len(both) else None
 
 
+def own_picture(path, start, end):
+    """Does this episode show pictures for a second or more between the last shared one and `end`? Then the music plays over story."""
+    return end - start > 1 and int((lettered(path, start, end - start, FPS) == 2).sum()) >= FPS
+
+
 def same_opening(path, start, end, pairs):
     """Does the shared sound come with the same picture? Music that returns under a different scene in every episode is story."""
     half = min(end - start, 40.0) / 2

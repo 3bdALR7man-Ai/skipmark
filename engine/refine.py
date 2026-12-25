@@ -45,8 +45,14 @@ def after_cards(lit, others, ref, end):
         elif last is not None and g[0] - last > 1.5 * FPS:
             return last, int(g[0])
         elif len(g) >= 3:
-            if (votes[g] >= max(2, len(others) / 2)).mean() < 0.5:
+            good = votes[g] >= max(2, len(others) / 2)
+            if good.mean() < 0.5:
                 return ref if last is None else last, int(g[0])
+            hold, first = FPS * 3 // 4, int(good.argmax())
+            alone = np.convolve(~good[first:], np.ones(hold), "valid") > hold - 0.5 if len(g) - first >= hold else np.zeros(1, bool)
+            if alone.any():                                    # a date that follows the name without a gap
+                at = int(g[first + int(alone.argmax())])
+                return at, at
             last = int(g[-1])
     return ref if last is None else last, end
 

@@ -177,6 +177,23 @@ class MusicAndCards(unittest.TestCase):
         for more in ({t: (0, 0.3, 0.0) for t in (910, 915, 920, 925, 930)}, {920: self.TEXT, 921: self.TEXT}):
             self.assertEqual(self.answer({**special, **more}, [(900.0, 950.0, 0.9)], [(830.0, 870.0)])["start"], 830.0)
 
+        self.assertEqual(self.answer({**special, **{t: self.TEXT for t in range(920, 924)}}, [(900.0, 950.0, 0.9)], [(830.0, 870.0)])["start"], 830.0)
+
+    def test_dark_shots_and_signs_under_the_music(self):
+        music, sign = [(830.0, 900.0, 0.9)], (credits.CARD + 10, 0.9, 0.0)
+        self.assertIsNone(self.answer({t: (0, 0.3, 0.0) for t in range(850, 860)}, music))
+        self.assertIsNone(self.answer({t: sign for t in range(850, 854)}, music))
+        self.assertIsNone(self.answer({t: sign for t in (850, 851, 880, 881)}, music))
+
+    def test_a_scene_between_the_credits_is_not_skipped(self):
+        got = self.answer({t: self.TEXT for t in [*range(930, 970), *range(980, 1000)]}, [], [(930.0, 968.0), (980.0, 1000.0)])
+        self.assertEqual((got["start"], got["end"]), (930.0, 970.0))
+        got = self.answer({t: self.TEXT for t in [*range(930, 990), *range(996, 1000)]}, [], [(930.0, 1000.0)])
+        self.assertEqual((got["start"], got["end"]), (930.0, 990.0))
+
+    def test_a_short_find_without_any_text(self):
+        self.assertIsNone(self.answer({}, [], [(930.0, 932.0)]))
+
     def test_a_card_of_a_moment_is_not_the_end(self):
         self.assertIsNone(self.answer({930: self.TEXT, 931: self.TEXT}, [], [(930.0, 932.0)]))
 
@@ -373,16 +390,17 @@ class SharedPicture(unittest.TestCase):
             for k in range(int(round(length * fps))):
                 t = start + k / fps + 1e-6
                 me = path == "x.mkv"
-                if 60 <= t < {"early story": 99, "own shot": 96}.get(kind, 100):
+                if 60 <= t < {"early story": 99, "short black": 99, "own shot": 96, "music over story": 96}.get(kind, 100):
                     seed = int(t * 2)
-                elif kind == "early story" and t < 104 and t >= 99:
+                elif (kind == "early story" and 99 <= t < 104) or (kind == "short black" and t >= 99 and not (me and 101 <= t < 102)):
                     seed = zlib.crc32(path.encode())
                 elif (kind == "common again" and 104 <= t < 108) or (kind == "own shot" and 101 <= t < 108):
                     seed = int(t * 2)
                 elif (kind in dates and 100 <= t < dates[kind][2]) or (kind in ("late black", "early story") and me and 104 <= t < 110) \
-                        or (kind == "name and date" and 100 <= t < 110):
+                        or (kind == "short black" and me and 101 <= t < 102) or (kind in ("name and date", "name touching date") and 100 <= t < 110):
                     f = np.zeros((h, w), np.uint8)
-                    if kind == "name and date" and (101 <= t < 103 or (me and 103.5 <= t < 106)):
+                    if (kind == "name and date" and (101 <= t < 103 or (me and 103.5 <= t < 106))) \
+                            or (kind == "name touching date" and (101 <= t < 104 or (me and 104 <= t < 106))):
                         f[int(h * .5), int(w * (.3 if me else .5)):int(w * (.45 if me else .7))] = 200
                     if kind in dates and me and dates[kind][0] <= t < dates[kind][1]:
                         f[int(h * .55), int(w * .4):int(w * .55)] = 200
@@ -406,6 +424,15 @@ class SharedPicture(unittest.TestCase):
 
     def test_whole_way_a_date_right_after_the_name_of_the_episode_stays(self):
         self.assertAlmostEqual(self.whole_way("name and date")["end"], 103.5, delta=0.3)
+
+    def test_whole_way_a_date_that_touches_the_name_stays(self):
+        self.assertAlmostEqual(self.whole_way("name touching date")["end"], 104.0, delta=0.4)
+
+    def test_whole_way_a_short_black_gap_after_the_first_shot(self):
+        self.assertAlmostEqual(self.whole_way("short black")["end"], 99.0, delta=0.5)
+
+    def test_whole_way_music_goes_on_for_seconds(self):
+        self.assertAlmostEqual(self.whole_way("music over story")["end"], 96.0, delta=0.5)
 
     def test_whole_way_music_over_the_first_scene(self):
         self.assertAlmostEqual(self.whole_way("early story")["end"], 99.0, delta=0.5)

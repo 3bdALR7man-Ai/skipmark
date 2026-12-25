@@ -164,7 +164,7 @@
       function ready() {
         try {
           var u = new URL(page.querySelector('#smUrl').value.trim());
-          if (/^https?:$/.test(u.protocol) && u.hostname) return true;
+          if (/^https?:$/.test(u.protocol) && u.hostname && !u.username && !u.password) return true;
         } catch (e) { }
         say('bad', words.badUrl);
         return false;
