@@ -82,7 +82,7 @@ venv\Scripts\python.exe engine\skipmark.py "H:\series\Show" --edl
 
 <div dir="rtl">
 
-`--edl` يكتب ملف `.edl` جنب كل فيديو للمشغلات اللي تدعمه، مثل Kodi، وما يكتب فوق ملف موجود. كتابة الملف مجربة، بس ما جربناه داخل Kodi.
+خيار `--edl` يكتب ملف `.edl` جنب كل فيديو للمشغلات اللي تدعمه، مثل Kodi، وما يكتب فوق ملف موجود. كتابة الملف مجربة، بس ما جربناه داخل Kodi.
 
 ## الدقة
 
@@ -122,11 +122,11 @@ python tests/make_demo.py demo          # the invented season used in the pictur
 
 <div dir="rtl">
 
-`tests/emby_e2e.py` و`tests/jf_e2e.py` يجربون الإضافتين داخل حاويات Docker مؤقتة على مسلسل التجربة.
+الملفين `tests/emby_e2e.py` و`tests/jf_e2e.py` يجربون الإضافتين داخل حاويات Docker مؤقتة على مسلسل التجربة.
 
 ## الرخصة
 
-GPL-3.0. نموذج كشف الكتابة هو [EAST](https://github.com/argman/EAST)، وينزل وقت التجهيز وما هو موجود داخل المستودع.
+رخصة المشروع GPL-3.0. نموذج كشف الكتابة هو [EAST](https://github.com/argman/EAST)، وينزل وقت التجهيز وما هو موجود داخل المستودع.
 
 المرحلة الأولى من كشف التتر تتبع أسلوب Plex. المشروع مستقل، وما له علاقة رسمية بـ Plex أو Emby أو Jellyfin.
 
