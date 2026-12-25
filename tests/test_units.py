@@ -160,6 +160,33 @@ class SharedPicture(unittest.TestCase):
         self.assertIsNone(shared.first_equal(np.zeros(100, bool)))
 
 
+class EngineControl(unittest.TestCase):
+    def test_clock(self):
+        self.assertEqual([server.clock(x) for x in (5, 61.9, 3725)], ["0:05", "1:01", "1:02:05"])
+
+    def test_status_page_shows_file_names_as_text(self):
+        old = server.Handler.last
+        try:
+            server.Handler.last = ("<b>x</b>.mkv", None)
+            page = server.Handler.__new__(server.Handler).status_page()
+        finally:
+            server.Handler.last = old
+        self.assertNotIn("<b>x", page)
+        self.assertIn("&lt;b&gt;x", page)
+
+    def test_stop_leaves_an_engine_from_another_folder(self):
+        real, kill = server.running, server.os.kill
+        killed = []
+        try:
+            server.os.kill = lambda *a: killed.append(a)
+            for answer in ({"pid": 1, "home": "/elsewhere"}, {"ok": True}):     # the second is an older engine without "home"
+                server.running = lambda port, answer=answer: answer
+                self.assertEqual(server.stop(1), 1)
+        finally:
+            server.running, server.os.kill = real, kill
+        self.assertEqual(killed, [])
+
+
 class Service(unittest.TestCase):
     def test_paths(self):
         maps = [("/media", "H:/series"), ("/films/", "G:/movie/")]

@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 from get_model import MODEL
-from media import FFMPEG, duration_of
+from media import FFMPEG, QUIET, duration_of
 
 LAYER = "feature_fusion/Conv_7/Sigmoid"
 NET, DEVICE = None, None
@@ -85,7 +85,7 @@ def extract(path, start, tmp):
         subprocess.run([FFMPEG, "-nostdin", "-v", "error", *hw, "-skip_frame", "noref", "-ss", str(start), "-i", path,
                         "-map", "0:v:0", "-vf", "fps=0.5,scale=w=320:h=320:force_original_aspect_ratio=increase",
                         "-f", "image2", os.path.join(tmp, "thumb-%05d.jpg")],
-                       capture_output=True, timeout=900)
+                       capture_output=True, timeout=900, **QUIET)
         files = sorted(glob.glob(os.path.join(tmp, "*.jpg")))
         if files:
             return files

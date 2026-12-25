@@ -1,21 +1,44 @@
 """Local HTTP service used by the Emby and Jellyfin plugins.
 
-GET  /health
+GET  /         -> small status page for people
+GET  /health   -> the same facts as JSON
 POST /analyze  {"path": "...", "force": false}  -> same JSON as skipmark.py --json
 
 Listens on 127.0.0.1 only. Docker Desktop containers reach it as host.docker.internal.
 """
 import argparse
+import html
 import json
 import os
+import signal
 import sys
+import time
 import traceback
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import plex_credits
 from skipmark import VERSION, VIDEO, analyze
 
+HOME = os.path.dirname(os.path.abspath(__file__))
 HOSTS = {"127.0.0.1", "localhost", "host.docker.internal"}
+LOG_LIMIT = 1 << 20
+
+PAGE = """<!doctype html>
+<html lang="ar" dir="rtl"><meta charset="utf-8"><meta http-equiv="refresh" content="10">
+<meta name="viewport" content="width=device-width"><title>SkipMark</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#17131f;color:#f3ece2;font:17px/1.7 "Segoe UI",Tahoma,sans-serif}
+main{width:min(560px,88vw)}
+h1{margin:0;font-size:40px;line-height:1.2;color:#e8b45a}
+.on{margin:4px 0 28px;font-size:20px}
+.on::before{content:"";display:inline-block;width:11px;height:11px;margin-inline-end:10px;border-radius:50%%;background:#5fc98b}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:0 28px}
+dt,dd{margin:0;padding:11px 0;border-top:1px solid #372f45}
+dt{color:#b3a8bd}
+dd{overflow-wrap:anywhere}
+</style>
+<main><h1>SkipMark</h1><p class="on">المحرك شغّال</p><dl>%s</dl></main></html>"""
 
 
 def local_path(path, maps):
@@ -34,14 +57,21 @@ def mapping(text):
     return src, dst
 
 
+def clock(seconds):
+    s = int(seconds)
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
 class Handler(BaseHTTPRequestHandler):
     maps = []
     refine = False
+    done = 0
+    last = None                               # (file name, credits start or None)
 
-    def reply(self, code, body):
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    def reply(self, code, body, kind="application/json"):
+        data = (body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -54,10 +84,23 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def status_page(self):
+        rows = [("كشف الكتابة على", str(plex_credits.DEVICE)),
+                ("علامة النهاية", "أول ما تخلص القصة" if self.refine else "نفس توقيت Plex"),
+                ("طلبات من وقت التشغيل", str(Handler.done))]
+        if Handler.last:
+            name, start = Handler.last
+            rows.append(("آخر ملف", name))
+            rows.append(("بداية التتر فيه", "ما لقى تتر" if start is None else clock(start)))
+        return PAGE % "".join(f'<dt>{k}</dt><dd><bdi>{html.escape(v)}</bdi></dd>' for k, v in rows)
+
     def do_GET(self):
         if self.allowed():
             if self.path == "/health":
-                self.reply(200, {"ok": True, "version": VERSION, "device": plex_credits.DEVICE})
+                self.reply(200, {"ok": True, "version": VERSION, "device": plex_credits.DEVICE, "refine": self.refine,
+                                 "pid": os.getpid(), "home": HOME})
+            elif self.path == "/":
+                self.reply(200, self.status_page(), "text/html")
             else:
                 self.reply(404, {"error": "not found"})
 
@@ -79,7 +122,10 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, TypeError, AttributeError, ValueError) as exc:
             return self.reply(400, {"error": f"bad request: {exc}"})
         try:
-            self.reply(200, analyze(path, bool(req.get("force")), refine=self.refine))
+            found = analyze(path, bool(req.get("force")), refine=self.refine)
+            Handler.done += 1
+            Handler.last = os.path.basename(path), found["credits"] and found["credits"]["start"]
+            self.reply(200, found)
         except (BrokenPipeError, ConnectionResetError):
             pass                              # client gave up; the result is cached for its next try
         except Exception as exc:
@@ -90,14 +136,68 @@ class Handler(BaseHTTPRequestHandler):
         print(self.log_date_time_string(), fmt % args, file=sys.stderr, flush=True)
 
 
-if __name__ == "__main__":
+class Server(ThreadingHTTPServer):
+    # On Windows "reuse" would let a second engine take the same port next to a running one.
+    allow_reuse_address = os.name != "nt"
+
+
+def running(port):
+    """/health of the engine that already answers on this port, or None."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None
+
+
+def stop(port):
+    """Stop the engine started from this same folder. Any other copy is left alone."""
+    other = running(port)
+    if not other:
+        print("engine is not running")
+        return 0
+    if os.path.normcase(other.get("home") or "") != os.path.normcase(HOME):
+        print("the engine on this port was started from another folder, left running")
+        return 1
+    os.kill(other["pid"], signal.SIGTERM)
+    for _ in range(50):
+        if not running(port):
+            print("engine stopped")
+            return 0
+        time.sleep(0.2)
+    print("engine did not stop")
+    return 1
+
+
+def log_to(path):
+    """Send all output to a file (the hidden engine has no window). Starts over above 1 MB."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    big = os.path.isfile(path) and os.path.getsize(path) > LOG_LIMIT
+    sys.stdout = sys.stderr = open(path, "w" if big else "a", encoding="utf-8", buffering=1)
+
+
+def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--map", action="append", default=[], type=mapping, metavar="SERVER_PATH=LOCAL_PATH",
                     help="translate paths seen by a Docker media server, e.g. /media=H:/series")
     ap.add_argument("--refine", action="store_true", help="go further than Plex: move the start to the first card, use the closing music")
+    ap.add_argument("--log", metavar="FILE", help="write messages to a file instead of the window")
+    ap.add_argument("--stop", action="store_true", help="stop the engine that was started from this folder")
     a = ap.parse_args()
+    if a.stop:
+        return stop(a.port)
+    if a.log:
+        log_to(a.log)
+    if running(a.port):
+        print(f"an engine already answers on port {a.port}")
+        return 0
     Handler.maps, Handler.refine = a.map, a.refine
     plex_credits.net()                        # load the model now, so a missing one is reported at the start
+    server = Server(("127.0.0.1", a.port), Handler)
     print(f"SkipMark engine on http://127.0.0.1:{a.port}, text detection on: {plex_credits.DEVICE}", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

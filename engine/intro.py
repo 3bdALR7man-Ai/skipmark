@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from media import FFMPEG
+from media import FFMPEG, QUIET
 
 CACHE = os.environ.get("SKIPMARK_CACHE") or os.path.join(
     os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.cache"), "skipmark", "cache")
@@ -32,7 +32,7 @@ def fingerprint(path, seconds, start=0):
     if os.path.exists(cached):
         return np.load(cached)
     r = subprocess.run([FFMPEG, "-nostdin", "-v", "error", "-ss", str(int(start)), "-t", str(int(seconds)), "-i", path, "-map", "0:a:0", "-vn", "-sn", "-dn",
-                        "-ac", "2", "-f", "chromaprint", "-fp_format", "raw", "-"], capture_output=True, timeout=900)
+                        "-ac", "2", "-f", "chromaprint", "-fp_format", "raw", "-"], capture_output=True, timeout=900, **QUIET)
     fp = np.frombuffer(r.stdout[:len(r.stdout) // 4 * 4], dtype="<u4").copy()
     if not len(fp):
         raise RuntimeError("no audio fingerprint: " + r.stderr.decode("utf-8", "ignore")[-200:])

@@ -12,3 +12,4 @@ tests/*
 !tests/make_demo.py
 !tests/emby_e2e.py
 !tests/jf_e2e.py
+out/

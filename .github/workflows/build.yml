@@ -23,3 +23,28 @@ jobs:
           dotnet-version: "10.0.x"
       - run: dotnet build emby -c Release -o out/emby
       - run: dotnet build jellyfin -c Release -o out/jellyfin
+      - run: mkdir out/plugins && cp out/emby/SkipMark.Emby.dll out/jellyfin/SkipMark.Jellyfin.dll out/plugins/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugins
+          path: out/plugins
+  installer:
+    needs: plugins
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugins
+          path: out/plugins
+      - run: python installer/build.py --version 0.3.0 --plugins out/plugins
+      - name: Install, use and remove it on a clean computer
+        shell: pwsh
+        run: ./installer/test_setup.ps1 out/SkipMark-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkipMark-Setup
+          path: out/SkipMark-Setup.exe
