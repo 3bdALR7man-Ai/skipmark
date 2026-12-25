@@ -172,7 +172,8 @@ end;
 
 function EngineArgs(Param: String): String;
 begin
-  Result := ExpandConstant('"{app}\engine\server.py" --log "{localappdata}\skipmark\engine.log"');
+  { the engine fills in LOCALAPPDATA itself, so every Windows user gets an own log }
+  Result := ExpandConstant('"{app}\engine\server.py"') + ' --log "%LOCALAPPDATA%\skipmark\engine.log"';
   if WizardIsTaskSelected('endfirst') then
     Result := Result + ' --refine';
 end;

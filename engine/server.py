@@ -171,6 +171,7 @@ def stop(port):
 
 def log_to(path):
     """Send all output to a file (the hidden engine has no window). Starts over above 1 MB."""
+    path = os.path.expandvars(path)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     big = os.path.isfile(path) and os.path.getsize(path) > LOG_LIMIT
     sys.stdout = sys.stderr = open(path, "w" if big else "a", encoding="utf-8", buffering=1)

@@ -1,35 +1,95 @@
+<p align="center"><img src="docs/images/banner.png" alt="SkipMark: زر التخطي يطلع بوقته"></p>
+
+<p align="center"><a href="https://github.com/3bdALR7man-Ai/skipmark/releases/latest/download/SkipMark-Setup.exe"><img src="docs/images/download.png" width="300" alt="نزّل SkipMark لويندوز"></a></p>
+
+<p align="center">
+<a href="https://github.com/3bdALR7man-Ai/skipmark/releases/latest"><img src="https://img.shields.io/github/v/release/3bdALR7man-Ai/skipmark?color=efb856&labelColor=1a1420" alt="release"></a>
+<a href="https://github.com/3bdALR7man-Ai/skipmark/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/3bdALR7man-Ai/skipmark/build.yml?branch=main&labelColor=1a1420" alt="build"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/3bdALR7man-Ai/skipmark?color=a45a3f&labelColor=1a1420" alt="license"></a>
+</p>
+
 <div dir="rtl">
 
-# SkipMark
+يكتشف مقدمة الحلقة ونهايتها من الفيديو نفسه، ويعطي Emby وJellyfin علامات التخطي.
 
-يكتشف بداية الحلقة (المقدمة) ونهايتها (التتر) من الفيديو نفسه، ويعطي Emby وJellyfin علامات التخطي.
-
-- **محلي بالكامل:** ما يرسل شي للإنترنت. التنزيل الوحيد هو نموذج كشف الكتابة وقت التجهيز.
+- **يشتغل على جهازك:** حلقاتك ما تنرفع لأي مكان.
 - **ما يعتمد على اللغة:** يكشف مكان الكتابة وما يقراها، ومضبوط على مسلسلات عربية وأجنبية.
-- **على كرت الشاشة:** فك الفيديو وكشف الكتابة يشتغلون على الكرت. إذا ما لقى كرت مناسب، يكمل على المعالج بنفس النتيجة.
-- **محرك واحد:** تستخدمه إضافة Emby وإضافة Jellyfin، وتقدر تشغله على أي ملف فيديو.
+- **يستخدم كرت الشاشة:** وإذا ما لقى كرت مناسب يكمل على المعالج.
 
 ![زر تخطي المقدمة في Jellyfin](docs/images/jellyfin-skip-intro.png)
 
 > الصور من مسلسل وهمي اسمه «مدينة الرمال»، مرسوم بالكود للتجربة.
 
+## التثبيت
+
+![التثبيت بثلاث خطوات](docs/images/install.png)
+
+1. نزّل [ملف التثبيت](https://github.com/3bdALR7man-Ai/skipmark/releases/latest/download/SkipMark-Setup.exe) وشغّله. ينزّل وقتها نموذج كشف الكتابة (97 ميجا) مرة وحدة.
+2. اختر وين تنحط علامة النهاية، وأي إضافة تبي.
+3. أعد تشغيل Emby أو Jellyfin، وكمّل من القسم اللي يخصك تحت.
+
+المحرك يشتغل مخفي مع الجهاز. عشان تتأكد إنه شغّال، افتح «حالة SkipMark» من قائمة ابدأ.
+
+- **تحذير ويندوز:** الملف غير موقّع، فممكن تطلع لك شاشة SmartScreen. اضغط **More info** وبعدها **Run anyway**.
+- **إضافة Jellyfin:** إذا ما طلع لك خيارها، شغّل ملف التثبيت مرة ثانية واختر التثبيت لكل المستخدمين.
+- **بدون Emby أو Jellyfin على نفس الجهاز:** تحتاج ffmpeg، لأن المحرك يستخدم النسخة اللي معاهم.
+- **الحذف:** من إعدادات ويندوز، مثل أي برنامج. العلامات اللي انكتبت تبقى.
+
+## إضافة Emby
+
+1. افتح إعدادات SkipMark من صفحة الإضافات. اكتب اسم مسلسل واحد في **Only this series** للتجربة، وشغّل **Write markers**.
+2. من **Scheduled Tasks** شغّل `SkipMark: detect intros and credits`. وتشتغل لحالها كل يوم الساعة 4 الفجر.
+3. إذا عجبتك النتيجة، فضّ خانة **Only this series** عشان تشتغل على كل المكتبة.
+
+![زر الحلقة التالية في Emby](docs/images/emby-next-episode.png)
+
+| الخيار | معناه |
+|---|---|
+| Engine address | عنوان المحرك. خله مثل ما هو إذا Emby والمحرك على نفس الجهاز |
+| Write markers | مطفي = تجربة، يكتب النتيجة في السجل بس. شغّله عشان يحفظ العلامات |
+| Replace existing markers | مطفي = يعبّي الناقص بس. إذا شغلته يحفظ نسخة من القديم قبل ما يستبدله |
+| Only this series | اسم مسلسل واحد للتجربة. فاضي = كل المكتبة |
+
+<details>
+<summary>صورة الإعدادات وملاحظات</summary>
+
+![إعدادات Emby](docs/images/emby-settings.png)
+
+- علامة نهاية في النصف الأول من الحلقة (مثل 0:00) يعتبرها غلط ويصلحها.
+- النسخة الاحتياطية في `plugins\configurations\SkipMark\replaced-markers.tsv`.
+- إذا عندك إضافة ثانية تكتب علامات النهاية، طفّ كشفها التلقائي عشان ما يتعارضون.
+- زر Skip Intro يحتاج اشتراك Emby Premiere، وهذا [شرط من Emby نفسه](https://emby.media/support/articles/Intro-Skip.html). زر «الحلقة التالية» طلع لنا على خادم تجربة بدون اشتراك.
+
+</details>
+
+## إضافة Jellyfin
+
+من **Scheduled Tasks** شغّل `Media Segment Scan`، وبس.
+
+<details>
+<summary>صورة الإعدادات</summary>
+
+![إعدادات Jellyfin](docs/images/jellyfin-settings.png)
+
+</details>
+
 ## شلون يشتغل
 
-![البداية](docs/images/how-intro.png)
+![المقدمة](docs/images/how-intro.png)
 
 ![النهاية](docs/images/how-credits.png)
 
 ## الفرق بينه وبين Plex
 
-عندك وضعين، والفرق بينهم وين تنحط علامة النهاية.
+عندك وضعين تختار بينهم وقت التثبيت، والفرق وين تنحط علامة النهاية.
 
-### الوضع العادي: نفس Plex
+### وضع Plex: نفس توقيته بالضبط
 
 قارنّا علامة النهاية مع العلامات اللي خزّنها Plex نفسه، على 102 حلقة من 102 مسلسل ما دخلت في الضبط. **طلعت مطابقة في الـ102 كلها، والفرق صفر ملي ثانية.** المحرك يحسبها من الفيديو، وما يقرا شي من Plex.
 
 ![مطابقة Plex](docs/images/plex-same.png)
 
-### خيار `--refine`: أول ما تخلص القصة
+### وضع «أول ما تخلص القصة» (`--refine`)
 
 علامة Plex غالبًا تطلع بعد ما يبدأ التتر بكم ثانية. هالخيار يقدّمها لنهاية القصة، فنتيجته تختلف عن Plex عن قصد.
 
@@ -55,45 +115,13 @@
 - **السرعة:** خيار `--refine` أبطأ من الوضع العادي، لأنه يقارن مع الحلقات المجاورة.
 - **العينة:** 30 حلقة بس، وكلها حلقات لقى فيها Plex علامة. مسلسلاتك ممكن تعطي نتيجة ثانية.
 
-## التجهيز على ويندوز
+## التثبيت اليدوي
 
-تحتاج [Python](https://www.python.org/downloads/) 3.12 أو أحدث، وffmpeg. إذا عندك Emby أو Jellyfin مثبت على ويندوز، يستخدم ffmpeg اللي معاه.
+طريقة ثانية بدون ملف التثبيت. تحتاج [Python](https://www.python.org/downloads/) 3.12 أو أحدث، وffmpeg.
 
 1. نزّل المشروع من **Code → Download ZIP** وفك الضغط.
-2. شغّل `setup.cmd` مرة وحدة. ينزّل المكتبات ونموذج الكتابة (97 ميجا).
-3. شغّل `start-engine.cmd` وخله مفتوح. الإضافات تحتاجه وقت الكشف بس.
-
-أول سطر يطلع لك فيه اسم كرت الشاشة. إذا طلع `CPU` يعني شغّال على المعالج.
-
-## إضافة Emby
-
-1. نزّل `SkipMark.Emby.dll` من [Releases](../../releases)، وحطه في مجلد `programdata\plugins`، وأعد تشغيل Emby.
-2. افتح إعدادات SkipMark من صفحة الإضافات:
-
-![إعدادات Emby](docs/images/emby-settings.png)
-
-| الخيار | معناه |
-|---|---|
-| Engine address | عنوان المحرك. خله مثل ما هو إذا Emby والمحرك على نفس الجهاز |
-| Write markers | مطفي = تجربة، يكتب النتيجة في السجل بس. شغّله عشان يحفظ العلامات |
-| Replace existing markers | مطفي = يعبّي الناقص بس. إذا شغلته يحفظ نسخة من القديم قبل ما يستبدله |
-| Only this series | اسم مسلسل واحد للتجربة. فاضي = كل المكتبة |
-
-3. من **Scheduled Tasks** شغّل `SkipMark: detect intros and credits`. وتشتغل لحالها كل يوم الساعة 4 الفجر.
-
-![زر الحلقة التالية في Emby](docs/images/emby-next-episode.png)
-
-- علامة نهاية في النصف الأول من الحلقة (مثل 0:00) يعتبرها غلط ويصلحها.
-- النسخة الاحتياطية في `plugins\configurations\SkipMark\replaced-markers.tsv`.
-- إذا عندك إضافة ثانية تكتب علامات النهاية، طفّ كشفها التلقائي عشان ما يتعارضون.
-- زر Skip Intro يحتاج اشتراك Emby Premiere، وهذا [شرط من Emby نفسه](https://emby.media/support/articles/Intro-Skip.html). زر «الحلقة التالية» طلع لنا على خادم تجربة بدون اشتراك.
-
-## إضافة Jellyfin
-
-1. نزّل `SkipMark.Jellyfin.dll` من [Releases](../../releases)، وحطه في مجلد `plugins\SkipMark`، وأعد التشغيل.
-2. من **Scheduled Tasks** شغّل `Media Segment Scan`.
-
-![إعدادات Jellyfin](docs/images/jellyfin-settings.png)
+2. شغّل `setup.cmd` مرة وحدة، وبعدها `start-engine.cmd --refine` وخله مفتوح. بدون `--refine` تطلع العلامة بتوقيت Plex.
+3. نزّل ملف الإضافة من [Releases](../../releases). لـ Emby حط `SkipMark.Emby.dll` في `programdata\plugins`، ولـ Jellyfin حط `SkipMark.Jellyfin.dll` في `plugins\SkipMark`، وأعد التشغيل.
 
 ## إذا الخادم في Docker
 
@@ -127,7 +155,7 @@ venv\Scripts\python.exe engine\skipmark.py "H:\series\Show" --edl
 
 ### التتر
 
-الوضع العادي يتبع طريقة Plex، و[المقارنة فوق](#الفرق-بينه-وبين-plex). المطابقة تعني إن أخطاء Plex تطلع هنا بعد: في حلقات تطلع علامتها متأخرة، وحلقات ما يلقى لها علامة.
+وضع Plex يتبع طريقته، و[المقارنة فوق](#الفرق-بينه-وبين-plex). المطابقة تعني إن أخطاء Plex تطلع هنا بعد: في حلقات تطلع علامتها متأخرة، وحلقات ما يلقى لها علامة.
 
 ### خيار `--refine`
 
@@ -168,6 +196,7 @@ dotnet build emby -c Release -o out/emby
 dotnet build jellyfin -c Release -o out/jellyfin
 python -m unittest discover -s tests -p "test_units.py"
 python tests/make_demo.py demo          # the invented season used in the pictures
+python installer/build.py --version 0.3.0 --plugins out/plugins   # Windows only, both DLLs in out/plugins
 ```
 
 <div dir="rtl">
