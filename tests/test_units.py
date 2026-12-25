@@ -4,11 +4,13 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
 import credits  # noqa: E402
+import plex_credits  # noqa: E402
 import server  # noqa: E402
 import skipmark  # noqa: E402
 
@@ -95,6 +97,29 @@ class FirstCard(unittest.TestCase):
 
     def test_no_card_keeps_the_first_answer(self):
         self.assertEqual(credits.first_card(Tape(), 1000), 1000)
+
+
+class PlexStyle(unittest.TestCase):
+    def test_default_answer_is_kept_as_it_is(self):
+        found = {"segments": [(2400.123, 2450.0), (2500.456, 2600.0)]}
+        with mock.patch.object(credits, "detect", return_value=found):
+            got = credits.find_credits("x.mkv", 2600.0)
+        self.assertEqual((got["start"], got["end"]), (2500.456, 2600.0))
+        self.assertEqual(len(got["segments"]), 2)
+
+    def test_nothing_found_means_no_marker(self):
+        with mock.patch.object(credits, "detect", return_value={"segments": []}):
+            self.assertIsNone(credits.find_credits("x.mkv", 2600.0))
+
+    def test_cpu_can_be_forced(self):
+        with mock.patch.dict(os.environ, {"SKIPMARK_DEVICE": "cpu"}):
+            self.assertIsNone(plex_credits._on_gpu())
+
+    def test_both_modes_have_their_own_saved_result(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "x.mkv")
+            open(f, "w").close()
+            self.assertNotEqual(skipmark.cache_file(f, []), skipmark.cache_file(f, [], refine=True))
 
 
 class Service(unittest.TestCase):

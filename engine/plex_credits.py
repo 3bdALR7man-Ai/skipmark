@@ -18,15 +18,42 @@ import numpy as np
 from get_model import MODEL
 from media import FFMPEG, duration_of
 
-NET = None
+LAYER = "feature_fusion/Conv_7/Sigmoid"
+NET, DEVICE = None, None
+
+
+def _cells(n, img):
+    n.setInput(cv2.dnn.blobFromImage(img, 1.0, (320, 320), (100, 40, 0), True, False))
+    return n.forward(LAYER)[0, 0] >= 0.999
+
+
+def _on_gpu():
+    """The text model on the graphics card (OpenCL) and the card's name, or None when it is missing or answers differently."""
+    if os.environ.get("SKIPMARK_DEVICE", "").lower() == "cpu" or not cv2.ocl.haveOpenCL():
+        return None
+    card = cv2.ocl.Device.getDefault()
+    if card.type() != cv2.ocl.Device_TYPE_GPU:
+        return None
+    sample = np.full((320, 320, 3), 20, np.uint8)
+    for k in range(5):
+        cv2.putText(sample, "SAMPLE NAME", (40, 60 + 50 * k), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+    try:
+        n = cv2.dnn.readNet(MODEL)
+        n.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+        n.setPreferableTarget(cv2.dnn.DNN_TARGET_OPENCL)
+        got = _cells(n, sample)
+    except cv2.error:
+        return None
+    want = _cells(cv2.dnn.readNet(MODEL), sample)
+    return (n, card.name()) if want.any() and (got == want).all() else None
 
 
 def net():
-    global NET
+    global NET, DEVICE
     if NET is None:
         if not os.path.isfile(MODEL):
             raise RuntimeError("text model is missing, run: python engine/get_model.py")
-        NET = cv2.dnn.readNet(MODEL)
+        NET, DEVICE = _on_gpu() or (cv2.dnn.readNet(MODEL), "CPU")
     return NET
 
 
@@ -43,7 +70,7 @@ def measure(jpg):
         peak.append(float(1.0 - h[max(k - 3, 0):min(k + 3, 255)].sum() / total))
     n = net()
     n.setInput(cv2.dnn.blobFromImage(img, 1.0, (320, 320), (100, 40, 0), True, False))
-    score = n.forward("feature_fusion/Conv_7/Sigmoid")[0, 0]
+    score = n.forward(LAYER)[0, 0]
     ys, xs = np.nonzero(score >= 0.999)
     cnt = int(len(xs))
     tx = float(xs.mean() / 80.0) if cnt else 0.0

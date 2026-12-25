@@ -3,7 +3,7 @@
 Episodes: compares the file with its neighbours in the same folder/season (repeated audio) and reads the picture.
 Single videos and films: end credits only, from the picture.
 
-CLI:  python skipmark.py <video or folder> [--json] [--edl] [--force]
+CLI:  python skipmark.py <video or folder> [--json] [--edl] [--force] [--refine]
 """
 import argparse
 import hashlib
@@ -15,12 +15,13 @@ import threading
 
 import numpy as np
 
-from credits import find_credits
+import plex_credits
+from credits import find_credits, refined_credits
 from intro import CACHE, STEP, compare, consensus, fingerprint
 from media import duration_of
 from refine import snap
 
-VERSION = 3                   # part of the cache key: raise it when results can change
+VERSION = 4                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -134,16 +135,17 @@ def find_intro(path, dur, a, others):
             "method": f"audio {support}/{len(others)}+{w0}/{w1}"}
 
 
-def cache_file(path, near):
+def cache_file(path, near, refine=False):
     st = os.stat(path)
-    key = "|".join([str(VERSION), os.path.abspath(path), str(st.st_size), str(int(st.st_mtime))] + near)
+    key = "|".join([f"{VERSION}{'r' if refine else ''}", os.path.abspath(path), str(st.st_size), str(int(st.st_mtime))] + near)
     return os.path.join(CACHE, "result-" + hashlib.sha1(key.encode()).hexdigest() + ".json")
 
 
-def analyze(path, force=False, credits=True):
+def analyze(path, force=False, credits=True, refine=False):
+    """refine: move the credits start to the first card instead of keeping the Plex-style answer."""
     path = os.path.abspath(path)
     near = neighbours(path)
-    store = cache_file(path, near)
+    store = cache_file(path, near, refine)
     if not force:
         try:
             with open(store, encoding="utf-8") as f:
@@ -157,19 +159,24 @@ def analyze(path, force=False, credits=True):
             try:
                 d = duration_of(f)
                 heads.append(head(f, d))
-                tails.append(tail(f, d)[1])
+                if refine:
+                    tails.append(tail(f, d)[1])
             except Exception as exc:      # one broken neighbour must not stop the others
                 notes.append(f"{os.path.basename(f)}: {str(exc)[:120]}")
         intro, runs = None, []
         try:
             if near:
                 intro = find_intro(path, dur, head(path, dur), heads)
-                off, a = tail(path, dur)
-                runs = [(off + s, off + e, share) for s, e, share in tail_runs(a, tails)]
+                if refine:
+                    off, a = tail(path, dur)
+                    runs = [(off + s, off + e, share) for s, e, share in tail_runs(a, tails)]
         except RuntimeError as exc:       # no audio track: picture only
             notes.append(str(exc)[:160])
+        found = None
+        if credits:
+            found = refined_credits(path, dur, runs) if refine else find_credits(path, dur)
         result = {"file": path, "duration": round(dur, 3), "neighbours": len(near), "intro": intro,
-                  "credits": find_credits(path, dur, runs) if credits else None, "notes": notes}
+                  "credits": found, "device": plex_credits.DEVICE, "notes": notes}
         if credits:
             os.makedirs(CACHE, exist_ok=True)
             tmp = store + ".tmp"
@@ -198,6 +205,7 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--edl", action="store_true", help="write a .edl file next to each video")
     ap.add_argument("--force", action="store_true", help="ignore cached results")
+    ap.add_argument("--refine", action="store_true", help="go further than Plex: move the start to the first card, use the closing music")
     a = ap.parse_args()
     files = [a.target]
     if os.path.isdir(a.target):
@@ -206,7 +214,7 @@ def main():
     bad = 0
     for f in files:
         try:
-            r = analyze(f, a.force)
+            r = analyze(f, a.force, refine=a.refine)
         except Exception as exc:
             bad += 1
             print(f"FAILED {f}: {exc}", file=sys.stderr, flush=True)

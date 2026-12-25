@@ -12,6 +12,7 @@ import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import plex_credits
 from skipmark import VERSION, VIDEO, analyze
 
 HOSTS = {"127.0.0.1", "localhost", "host.docker.internal"}
@@ -35,6 +36,7 @@ def mapping(text):
 
 class Handler(BaseHTTPRequestHandler):
     maps = []
+    refine = False
 
     def reply(self, code, body):
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -55,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.allowed():
             if self.path == "/health":
-                self.reply(200, {"ok": True, "version": VERSION})
+                self.reply(200, {"ok": True, "version": VERSION, "device": plex_credits.DEVICE})
             else:
                 self.reply(404, {"error": "not found"})
 
@@ -77,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, TypeError, AttributeError, ValueError) as exc:
             return self.reply(400, {"error": f"bad request: {exc}"})
         try:
-            self.reply(200, analyze(path, bool(req.get("force"))))
+            self.reply(200, analyze(path, bool(req.get("force")), refine=self.refine))
         except (BrokenPipeError, ConnectionResetError):
             pass                              # client gave up; the result is cached for its next try
         except Exception as exc:
@@ -93,7 +95,9 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--map", action="append", default=[], type=mapping, metavar="SERVER_PATH=LOCAL_PATH",
                     help="translate paths seen by a Docker media server, e.g. /media=H:/series")
+    ap.add_argument("--refine", action="store_true", help="go further than Plex: move the start to the first card, use the closing music")
     a = ap.parse_args()
-    Handler.maps = a.map
-    print(f"SkipMark engine on http://127.0.0.1:{a.port}", flush=True)
+    Handler.maps, Handler.refine = a.map, a.refine
+    plex_credits.net()                        # load the model now, so a missing one is reported at the start
+    print(f"SkipMark engine on http://127.0.0.1:{a.port}, text detection on: {plex_credits.DEVICE}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()

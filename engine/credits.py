@@ -1,7 +1,10 @@
 """End credits.
 
-1. plex_credits.detect() finds the credit roll the way Plex does (one frame every 2 s).
-2. Around that point the picture is read again once per second and the start is moved to the first real credit card:
+find_credits() returns what plex_credits.detect() finds, unchanged: the same method Plex uses, and no marker when it finds none.
+
+refined_credits() is optional (--refine) and goes further than Plex:
+1. it starts from the same answer, or from the closing music when there is none;
+2. around that point the picture is read again once per second and the start is moved to the first real credit card:
    - text that also sits in the same place in the middle of the episode is a channel logo and is ignored;
    - a small, weak patch of "text" is ignored (clothes, walls, props);
    - the walk goes over short gaps between cards, and stops at story.
@@ -190,7 +193,16 @@ def first_card(tape, start, reach=40, max_cuts=MAX_CUTS):
     return float(first)
 
 
-def find_credits(path, dur, runs):
+def find_credits(path, dur):
+    segments = detect(path, dur)["segments"]
+    if not segments:
+        return None
+    start, end = segments[-1]                          # a scene after the credits gives two; the last one ends the video
+    return {"start": round(float(start), 3), "end": round(float(end), 3), "confidence": "high", "method": "plex-style",
+            "segments": [[round(float(a), 3), round(float(b), 3)] for a, b in segments]}
+
+
+def refined_credits(path, dur, runs):
     """runs: stretches of end audio shared with the neighbours, as (start, end, share)."""
     base = detect(path, dur)
     raw, end, method = None, dur, "picture"

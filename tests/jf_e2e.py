@@ -70,6 +70,7 @@ if os.environ.get("SKIPMARK_DEMO_VIEWER"):      # screenshots only: a user witho
     v = api("POST", "/Users/New", {"Name": "viewer", "Password": ""})
     api("POST", f"/Users/{v['Id']}/Policy", {**v["Policy"], "IsAdministrator": True, "IsHidden": False})
 print("plugins", [(p["Name"], p["Version"], p["Status"]) for p in api("GET", "/Plugins") if p["Name"] == "SkipMark"])
+wait(lambda: all(t["State"] == "Idle" for t in api("GET", "/ScheduledTasks")), 300, "startup tasks")
 api("POST", "/Library/VirtualFolders?name=Shows&collectionType=tvshows&refreshLibrary=true",
     {"LibraryOptions": {"PathInfos": [{"Path": "/media"}], "EnableInternetProviders": False}})
 want = sum(f.lower().endswith((".mkv", ".mp4")) for _, _, fs in os.walk(MEDIA) for f in fs)
@@ -80,6 +81,11 @@ def episodes():
     return items if len(items) >= want and all(i.get("RunTimeTicks") for i in items) else None
 
 
+time.sleep(5)
+if not episodes():                              # the scan asked for above is dropped when another one is still running
+    wait(lambda: all(t["State"] == "Idle" for t in api("GET", "/ScheduledTasks")), 300, "tasks idle before the scan")
+    if not episodes():
+        api("POST", "/Library/Refresh")
 eps = wait(episodes, 300, "library scan")
 print("episodes", len(eps))
 wait(lambda: all(t["State"] == "Idle" for t in api("GET", "/ScheduledTasks")), 600, "tasks idle")
