@@ -22,11 +22,11 @@
 
 تحتاج [Python](https://www.python.org/downloads/) 3.12 أو أحدث، وffmpeg. إذا عندك Emby أو Jellyfin مثبت على ويندوز، يستخدم ffmpeg اللي معاه.
 
-1. نزّل المشروع من **Code ← Download ZIP** وفك الضغط.
+1. نزّل المشروع من **Code → Download ZIP** وفك الضغط.
 2. شغّل `setup.cmd` مرة وحدة. ينزّل المكتبات ونموذج الكتابة (97 ميجا).
 3. شغّل `start-engine.cmd` وخله مفتوح. الإضافات تحتاجه وقت الكشف بس.
 
-## Emby
+## إضافة Emby
 
 1. نزّل `SkipMark.Emby.dll` من [Releases](../../releases)، وحطه في مجلد `programdata\plugins`، وأعد تشغيل Emby.
 2. افتح إعدادات SkipMark من صفحة الإضافات:
@@ -49,7 +49,7 @@
 - إذا عندك إضافة ثانية تكتب علامات النهاية، طفّ كشفها التلقائي عشان ما يتعارضون.
 - زر Skip Intro يحتاج اشتراك Emby Premiere، وهذا [شرط من Emby نفسه](https://emby.media/support/articles/Intro-Skip.html). زر «الحلقة التالية» طلع لنا على خادم تجربة بدون اشتراك.
 
-## Jellyfin
+## إضافة Jellyfin
 
 1. نزّل `SkipMark.Jellyfin.dll` من [Releases](../../releases)، وحطه في مجلد `plugins\SkipMark`، وأعد التشغيل.
 2. من **Scheduled Tasks** شغّل `Media Segment Scan`.
