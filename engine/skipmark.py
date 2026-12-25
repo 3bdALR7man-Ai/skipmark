@@ -21,7 +21,7 @@ from intro import CACHE, STEP, compare, consensus, fingerprint
 from media import duration_of
 from refine import snap
 
-VERSION = 4                   # part of the cache key: raise it when results can change
+VERSION = 7                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -160,21 +160,21 @@ def analyze(path, force=False, credits=True, refine=False):
                 d = duration_of(f)
                 heads.append(head(f, d))
                 if refine:
-                    tails.append(tail(f, d)[1])
+                    tails.append((f, *tail(f, d)))
             except Exception as exc:      # one broken neighbour must not stop the others
                 notes.append(f"{os.path.basename(f)}: {str(exc)[:120]}")
-        intro, runs = None, []
+        intro, runs, me = None, [], None
         try:
             if near:
                 intro = find_intro(path, dur, head(path, dur), heads)
                 if refine:
-                    off, a = tail(path, dur)
-                    runs = [(off + s, off + e, share) for s, e, share in tail_runs(a, tails)]
+                    off, a = me = tail(path, dur)
+                    runs = [(off + s, off + e, share) for s, e, share in tail_runs(a, [b for _, _, b in tails])]
         except RuntimeError as exc:       # no audio track: picture only
             notes.append(str(exc)[:160])
         found = None
         if credits:
-            found = refined_credits(path, dur, runs) if refine else find_credits(path, dur)
+            found = refined_credits(path, dur, runs, me, tails) if refine else find_credits(path, dur)
         result = {"file": path, "duration": round(dur, 3), "neighbours": len(near), "intro": intro,
                   "credits": found, "device": plex_credits.DEVICE, "notes": notes}
         if credits:

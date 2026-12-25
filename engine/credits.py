@@ -8,7 +8,8 @@ refined_credits() is optional (--refine) and goes further than Plex:
    - text that also sits in the same place in the middle of the episode is a channel logo and is ignored;
    - a small, weak patch of "text" is ignored (clothes, walls, props);
    - the walk goes over short gaps between cards, and stops at story.
-3. refine.snap() puts the result on the cut or on the black gap.
+3. shared.shared_start() checks that against the neighbours: the closing sequence shows the same picture in every episode;
+4. refine.snap() puts the result on the cut or on the black gap.
 """
 import cv2
 import numpy as np
@@ -16,6 +17,7 @@ import numpy as np
 import media
 from plex_credits import detect, net
 from refine import snap
+from shared import shared_start
 
 W, H = 640, 360
 MAP_W, MAP_H = 160, 88           # size of the text map
@@ -202,8 +204,39 @@ def find_credits(path, dur):
             "segments": [[round(float(a), 3), round(float(b), 3)] for a, b in segments]}
 
 
-def refined_credits(path, dur, runs):
-    """runs: stretches of end audio shared with the neighbours, as (start, end, share)."""
+def same_text(path, at, partners, logo):
+    """Do at least half of the neighbours show text in the same places at the same moment? Then the card is a real one
+    (a title over the last picture of each episode), not a sign in the story."""
+    agree = 0
+    mine = [text_map(f) & ~logo for f in media.frames(path, at + 0.5, 3.0, 1, W, H)]
+    for f, shift in partners:
+        theirs = [grow(text_map(x), 2) for x in media.frames(f, at + shift + 0.5, 3.0, 1, W, H)]
+        agree += any(m.sum() >= CARD and (m & t).sum() >= 0.5 * m.sum() for m, t in zip(mine, theirs))
+    return agree >= max(2, len(partners) / 2)
+
+
+def only_cards(tape, card, at):
+    """Nothing but plain cards or black between the two times: the credits already run, and the shared picture is just the
+    first card that is the same in every episode (the cast before it changes)."""
+    span = range(int(card) + 1, int(at))
+    return len(span) > 0 and all(tape.at(t)[1] <= CARD_ENT for t in span)
+
+
+def closing_picture(path, dur, me, near, guess, card, logo):
+    """Start of the shared closing sequence when it is a better answer than `card`, else None."""
+    found = shared_start(path, dur, me, near, guess)
+    if found is None:
+        return None
+    at, partners = found
+    if at > card + 0.5 and (only_cards(Tape(path, dur, logo), card, at) or same_text(path, card, partners, logo)):
+        return None
+    t, _ = snap(path, at, "start", dur)
+    return t if abs(t - at) <= 0.6 else at
+
+
+def refined_credits(path, dur, runs, me=None, near=()):
+    """runs: stretches of end audio shared with the neighbours, as (start, end, share).
+    me: (offset, fingerprint) of this file's end audio. near: (file, offset, fingerprint) of each neighbour."""
     base = detect(path, dur)
     raw, end, method = None, dur, "picture"
     if base["segments"]:
@@ -217,7 +250,8 @@ def refined_credits(path, dur, runs):
             return None
         start, method = late[-1][0], "audio"
         end = dur if dur - late[-1][1] < 15 else late[-1][1]
-    tape = Tape(path, dur, logo_mask(path, dur))
+    logo = logo_mask(path, dur)
+    tape = Tape(path, dur, logo)
     card = first_card(tape, start, 40 if raw is not None else 90)
     if abs(card - start) > 1:
         method += "+cards"
@@ -225,7 +259,11 @@ def refined_credits(path, dur, runs):
         later = follow_music(tape, card, runs)
         if later > card:
             card, method = later, method + "+music"
-    t, why = snap(path, card, "start", dur)
+    shared = closing_picture(path, dur, me, near, raw if raw is not None else start, card, logo) if me and len(near) >= 2 else None
+    if shared is None:
+        t, why = snap(path, card, "start", dur)
+    else:
+        t, why = shared, "shared picture"
     if end - t < 3:
         end = dur
     agree = any(abs(r[0] - t) <= 20 or r[0] <= t <= r[1] for r in runs)

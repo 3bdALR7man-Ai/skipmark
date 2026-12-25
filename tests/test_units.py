@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import credits  # noqa: E402
 import plex_credits  # noqa: E402
 import server  # noqa: E402
+import shared  # noqa: E402
 import skipmark  # noqa: E402
 
 
@@ -92,6 +93,12 @@ class FirstCard(unittest.TestCase):
                     first=(1026, 1027, (150, 0.6, 40.0)), roll=(1027, 1200, CARD))
         self.assertEqual(credits.follow_music(tape, 1000, [(1028, 1200, 1.0)]), 1026)
 
+    def test_cast_cards_before_the_shared_picture_are_credits(self):
+        roll = Tape(cast=(1000, 1036, (150, 0.1, 5.0)), shared=(1036, 1100, CARD))
+        self.assertTrue(credits.only_cards(roll, 1000, 1036))
+        self.assertFalse(credits.only_cards(Tape(sign=(1000, 1004, CARD), roll=(1010, 1100, CARD)), 1000, 1010))
+        self.assertFalse(credits.only_cards(roll, 1000, 1000.8))        # nothing in between says nothing
+
     def test_flicker_is_not_a_card(self):
         self.assertEqual(credits.first_card(Tape(flicker=(1005, 1006, CARD), card=(1020, 1100, CARD)), 1000), 1020)
 
@@ -120,6 +127,37 @@ class PlexStyle(unittest.TestCase):
             f = os.path.join(d, "x.mkv")
             open(f, "w").close()
             self.assertNotEqual(skipmark.cache_file(f, []), skipmark.cache_file(f, [], refine=True))
+
+
+class SharedPicture(unittest.TestCase):
+    def test_two_dark_scenes_are_not_the_same_picture(self):
+        rnd = np.random.default_rng(1)
+        a, b = (rnd.integers(0, 24, (4, shared.H, shared.W), dtype=np.uint8) for _ in range(2))
+        self.assertFalse(shared.alike(a, b).any())
+        self.assertTrue(shared.alike(a, a + 2).all())
+        self.assertTrue(shared.alike(np.zeros_like(a), np.ones_like(a)).all())      # black is black
+
+    def test_start_of_the_equal_stretch(self):
+        same = np.zeros(200, bool)
+        same[20:24] = True                      # a short coincidence
+        same[80:200] = True
+        same[100:103] = False                   # a name that differs
+        self.assertEqual(shared.first_equal(same), 80)
+
+    def test_black_gap_before_the_closing_picture_belongs_to_it(self):
+        clip = np.full((20, shared.H, shared.W), 120, np.uint8)
+        self.assertEqual(shared.black_before(clip), 0)
+        clip[12:] = 3
+        self.assertEqual(shared.black_before(clip), 8)
+        self.assertEqual(shared.black_before(clip[:0]), 0)
+        clip[18:] = 120                         # the closing picture is already in the last two frames
+        self.assertEqual(shared.black_before(clip), 8)
+        clip[15:] = 120                         # black, then five frames of picture: not a gap that leads into the credits
+        self.assertEqual(shared.black_before(clip), 0)
+
+    def test_unknown_start_is_not_an_answer(self):
+        self.assertIsNone(shared.first_equal(np.ones(100, bool)))
+        self.assertIsNone(shared.first_equal(np.zeros(100, bool)))
 
 
 class Service(unittest.TestCase):
