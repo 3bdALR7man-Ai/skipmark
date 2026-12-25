@@ -131,18 +131,33 @@ public class SkipMarkProvider(ILibraryManager library, ILogger<SkipMarkProvider>
         var list = new List<MediaSegmentDto>();
         // Nothing outside the video, for example when the file was replaced after the last library scan.
         var length = item.RunTimeTicks is > 0 ? item.RunTimeTicks.Value / (double)TimeSpan.TicksPerSecond : double.MaxValue;
-        if (wantIntro && found?.Intro is { } intro && intro.Start >= 0 && intro.End > intro.Start && intro.End < length)
+        var credits = o.Credits ? found?.Credits : null;
+        if (credits != null)
+        {
+            credits = credits with { End = Math.Min(credits.End, length) };
+            if (credits.Start <= 0 || credits.End <= credits.Start || (length < double.MaxValue && credits.Start <= length / 2))
+            {
+                credits = null;
+            }
+        }
+
+        var intro = wantIntro ? found?.Intro : null;
+        if (intro != null && (intro.Start < 0 || intro.End <= intro.Start || intro.End >= length || (credits != null && intro.End > credits.Start)))
+        {
+            intro = null;
+        }
+
+        if (intro != null)
         {
             list.Add(Make(item.Id, MediaSegmentType.Intro, intro));
         }
 
-        if (o.Credits && found?.Credits is { } credits && credits.End > credits.Start && credits.End <= length + 2
-            && (length == double.MaxValue || credits.Start > length / 2))
+        if (credits != null)
         {
             list.Add(Make(item.Id, MediaSegmentType.Outro, credits));
         }
 
-        log.LogInformation("SkipMark: {Path} intro={Intro} credits={Credits}", item.Path, found?.Intro, found?.Credits);
+        log.LogInformation("SkipMark: {Path} intro={Intro} credits={Credits}", item.Path, intro, credits);
         return list;
     }
 

@@ -22,6 +22,9 @@
     #SkipMarkConfigPage form[dir=rtl] .checkboxOutline { left: auto; right: 0; }
     #SkipMarkConfigPage .smButtons { display: flex; flex-wrap: wrap; gap: .6em; margin-top: 2em; }
     #SkipMarkConfigPage .smButtons button { margin: 0; }
+    #SkipMarkConfigPage #smMessage { min-height: 1.5em; margin: 1em 0 0; }
+    #SkipMarkConfigPage #smMessage[data-kind=bad] { color: #f08a80; }
+    #SkipMarkConfigPage #smMessage[data-kind=good] { color: #6fcf97; }
   </style>
   <div data-role="content"><div class="content-primary">
     <form id="SkipMarkForm">
@@ -56,6 +59,7 @@
         <button type="submit" is="emby-button" class="raised button-submit"><span data-t="save"></span></button>
         <button type="button" id="smStart" is="emby-button" class="raised"><span data-t="start"></span></button>
       </div>
+      <p id="smMessage" role="alert"></p>
     </form>
   </div></div>
   <script>
@@ -73,7 +77,7 @@
         save: 'حفظ', start: 'احفظ وابدأ الفحص',
         checking: 'لحظة…', running: 'جاهز على ', noAnswer: 'ما يرد. شغّل SkipMark من قائمة ابدأ، وافتح هالصفحة مرة ثانية.',
         never: 'ما اشتغل للحين', scanning: 'شغّال الحين: ', done: 'خلص: ', failed: 'ما كمل: ', noTask: 'ما لقينا مهمة Media Segment Scan',
-        starting: 'يبدأ الحين…', badUrl: 'عنوان المحرك لازم يبدأ بـ http://', saveError: 'ما انحفظ. جرّب مرة ثانية.', startError: 'الخيارات انحفظت، بس الفحص ما بدأ. شغّله من المهام المجدولة: Media Segment Scan', error: 'ما قدرنا نقرا الحالة. حدّث الصفحة.'
+        saved: 'انحفظت الخيارات.', starting: 'يبدأ الحين…', badUrl: 'عنوان المحرك لازم يبدأ بـ http://', saveError: 'ما انحفظ. جرّب مرة ثانية.', startError: 'الخيارات انحفظت، بس الفحص ما بدأ. شغّله من المهام المجدولة: Media Segment Scan', error: 'ما قدرنا نقرا الحالة. حدّث الصفحة.'
       } : {
         lead: 'Finds where the opening and the end credits begin, so the skip button shows up on time. Everything runs on your own computer.',
         engine: 'Engine', scan: 'Scan', find: 'What to find', link: 'Connection',
@@ -84,7 +88,7 @@
         save: 'Save', start: 'Save and start the scan',
         checking: 'One moment…', running: 'Ready on ', noAnswer: 'No answer. Start SkipMark from the Start menu, then open this page again.',
         never: 'Not yet', scanning: 'Running now: ', done: 'Finished: ', failed: 'Did not finish: ', noTask: 'The task Media Segment Scan was not found',
-        starting: 'Starting…', badUrl: 'The engine address must begin with http://', saveError: 'Not saved. Please try again.', startError: 'Your choices are saved, but the scan did not start. Start it from Scheduled Tasks: Media Segment Scan', error: 'The state could not be read. Reload the page.'
+        saved: 'Your choices are saved.', starting: 'Starting…', badUrl: 'The engine address must begin with http://', saveError: 'Not saved. Please try again.', startError: 'Your choices are saved, but the scan did not start. Start it from Scheduled Tasks: Media Segment Scan', error: 'The state could not be read. Reload the page.'
       };
       var timer = null, open = false;
 
@@ -127,7 +131,8 @@
           } else if (tries > 0 && (last ? last.StartTimeUtc : '') === before) {
             state('#smScan', 'warn', words.starting);
             later(function () { showScan(before, tries - 1); }, 1500);
-          } else if (!last) state('#smScan', '', words.never);
+          } else if (tries === 0 && (last ? last.StartTimeUtc : '') === before) state('#smScan', 'bad', words.startError);
+          else if (!last) state('#smScan', '', words.never);
           else {
             var good = last.Status === 'Completed';
             state('#smScan', good ? 'good' : 'bad', (good ? words.done : words.failed) + new Date(last.EndTimeUtc).toLocaleString(arabic ? 'ar-u-nu-latn' : undefined));
@@ -136,20 +141,31 @@
       }
 
       function save() {
+        var url = page.querySelector('#smUrl').value.trim(), intros = page.querySelector('#smIntros').checked,
+          credits = page.querySelector('#smCredits').checked, movies = page.querySelector('#smMovies').checked;
         return ApiClient.getPluginConfiguration(id).then(function (c) {
-          c.EngineUrl = page.querySelector('#smUrl').value.trim();
-          c.Intros = page.querySelector('#smIntros').checked;
-          c.Credits = page.querySelector('#smCredits').checked;
-          c.Movies = page.querySelector('#smMovies').checked;
+          c.EngineUrl = url;
+          c.Intros = intros;
+          c.Credits = credits;
+          c.Movies = movies;
           return ApiClient.updatePluginConfiguration(id, c);
         });
+      }
+
+      function say(kind, text) {
+        var e = page.querySelector('#smMessage');
+        e.setAttribute('data-kind', kind);
+        e.textContent = text;
       }
 
       function lock(on) { page.querySelectorAll('.smButtons button').forEach(function (b) { b.disabled = on; }); }
 
       function ready() {
-        if (/^https?:\/\/[^\s\/]+/i.test(page.querySelector('#smUrl').value.trim())) return true;
-        Dashboard.alert(words.badUrl);
+        try {
+          var u = new URL(page.querySelector('#smUrl').value.trim());
+          if (/^https?:$/.test(u.protocol) && u.hostname) return true;
+        } catch (e) { }
+        say('bad', words.badUrl);
         return false;
       }
 
@@ -162,7 +178,7 @@
           page.querySelector('#smCredits').checked = c.Credits;
           page.querySelector('#smMovies').checked = c.Movies;
           lock(false);
-        }, function () { Dashboard.alert(words.error); });
+        }, function () { say('bad', words.error); });
         showEngine();
         showScan();
       });
@@ -170,13 +186,15 @@
 
       page.querySelector('#SkipMarkForm').addEventListener('submit', function (e) {
         e.preventDefault();
+        say('', '');
         if (!ready()) return;
         lock(true);
-        save().then(function (r) { Dashboard.processPluginConfigurationUpdateResult(r); showEngine(); }, function () { Dashboard.alert(words.saveError); })
+        save().then(function () { say('good', words.saved); showEngine(); }, function () { say('bad', words.saveError); })
           .then(function () { lock(false); });
       });
 
       page.querySelector('#smStart').addEventListener('click', function () {
+        say('', '');
         if (!ready()) return;
         lock(true);
         save().then(function () {
@@ -187,10 +205,10 @@
             if (t.State !== 'Idle') return showScan();
             return ApiClient.startScheduledTask(t.Id).then(function () {
               state('#smScan', 'warn', words.starting);
-              later(function () { showScan(last, 10); }, 1000);
+              later(function () { showScan(last, 40); }, 1000);
             });
-          }).catch(function () { Dashboard.alert(words.startError); });
-        }, function () { Dashboard.alert(words.saveError); }).then(function () { lock(false); });
+          }).catch(function () { say('bad', words.startError); });
+        }, function () { say('bad', words.saveError); }).then(function () { lock(false); });
       });
     })();
   </script>

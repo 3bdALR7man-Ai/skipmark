@@ -3,6 +3,7 @@
 GET  /         -> small status page for people
 GET  /health   -> the same facts as JSON
 POST /analyze  {"path": "...", "force": false, "intros": true, "credits": true}  -> same JSON as skipmark.py --json
+POST /stop     -> the engine ends itself
 
 Listens on 127.0.0.1 only. Docker Desktop containers reach it as host.docker.internal.
 """
@@ -12,9 +13,12 @@ import html
 import json
 import os
 import signal
+import socket
 import sys
+import threading
 import time
 import traceback
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -50,7 +54,7 @@ dd{overflow-wrap:anywhere}
 
 def local_path(path, maps):
     """Translate a path seen by the media server into a path on this computer."""
-    for src, dst in maps:
+    for src, dst in sorted(maps, key=lambda m: -len(m[0].rstrip("/\\"))):      # /media/films before /media
         root = src.rstrip("/\\")
         if path == root or path.startswith((root + "/", root + "\\")):
             return dst.rstrip("/\\") + path[len(root):]
@@ -129,6 +133,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return
+        if self.path == "/stop":
+            self.reply(200, {"ok": True})
+            threading.Timer(0.2, os._exit, (0,)).start()
+            return None
         if self.path != "/analyze":
             return self.reply(404, {"error": "not found"})
         try:
@@ -203,24 +211,41 @@ def is_engine(pid):
     """Does this number belong to the same Python as ours? The answer on the port alone is no proof."""
     ours = {os.path.dirname(os.path.realpath(p)) for p in (sys.executable, getattr(sys, "_base_executable", None)) if p}
     program = program_of(pid)
-    return bool(program) and os.path.normcase(os.path.dirname(os.path.realpath(program))) in {os.path.normcase(d) for d in ours}
+    return bool(program) and os.path.basename(program).lower().startswith("python") and os.path.normcase(os.path.dirname(os.path.realpath(program))) in {os.path.normcase(d) for d in ours}
+
+
+def listening(port):
+    with socket.socket() as s:
+        s.settimeout(2)
+        return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 def stop(port):
     """Stop the engine started from this same folder. Any other copy is left alone."""
-    other = running(port)
+    for _ in range(3):                        # a very busy engine may need a moment to answer
+        other = running(port)
+        if other or not listening(port):
+            break
     if not other:
+        if listening(port):
+            print("the program on this port does not answer like the engine, left running")
+            return 1
         print("engine is not running")
         return 0
     if os.path.normcase(other.get("home") or "") != os.path.normcase(HOME):
         print("the engine on this port was started from another folder, left running")
         return 1
-    if not is_engine(other["pid"]):
-        print("the process behind this port is not the engine, left running")
-        return 1
-    os.kill(other["pid"], signal.SIGTERM)
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/stop", data=b"", method="POST"), timeout=5).close()
+    except urllib.error.HTTPError:            # engines before 0.4.0 cannot end themselves
+        if not is_engine(other["pid"]):
+            print("the process behind this port is not the engine, left running")
+            return 1
+        os.kill(other["pid"], signal.SIGTERM)
+    except OSError:                           # gone before it could answer
+        pass
     for _ in range(50):
-        if not running(port):
+        if not listening(port):
             print("engine stopped")
             return 0
         time.sleep(0.2)

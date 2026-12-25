@@ -122,28 +122,55 @@ class WalkBack(unittest.TestCase):
 
 class BrokenReading(unittest.TestCase):
     def read(self, *runs):
-        """runs: (frames delivered, exit code) of each ffmpeg call. Frame k is filled with the number k."""
-        import io
+        """runs: (first number, frames delivered, exit code) of each ffmpeg call. Every frame is filled with its number."""
         import media
         calls = iter(runs)
 
-        def popen(*a, **k):
-            n, code = next(calls)
-            p = mock.Mock(returncode=code)
-            p.stdout = io.BytesIO(b"".join(bytes([i]) * 8 for i in range(n)))
-            p.poll.return_value = code
-            return p
-        with mock.patch.object(media.subprocess, "Popen", popen):
+        def run(*a, **k):
+            first, n, code = next(calls)
+            return mock.Mock(returncode=code, stdout=b"".join(bytes([first + i]) * 8 for i in range(n)))
+        with mock.patch.object(media.subprocess, "run", run):
             return [int(f[0, 0]) for f in media.frames("x.mkv", 0, 5, 1, 4, 2, gray=True)]
 
-    def test_second_reading_goes_on_where_the_first_broke_off(self):
-        self.assertEqual(self.read((2, 1), (5, 0)), [0, 1, 2, 3, 4])
-        self.assertEqual(self.read((5, 0)), [0, 1, 2, 3, 4])
-        self.assertEqual(self.read((0, 0), (0, 0)), [])                 # past the end of the video: nothing, but no fault
+    def test_two_readings_are_never_mixed(self):
+        self.assertEqual(self.read((90, 2, 1), (0, 5, 0)), [0, 1, 2, 3, 4])
+        self.assertEqual(self.read((0, 5, 0)), [0, 1, 2, 3, 4])
+        self.assertEqual(self.read((0, 0, 0), (0, 0, 0)), [])                 # past the end of the video: nothing, but no fault
 
     def test_a_failure_is_not_an_empty_answer(self):
         with self.assertRaisesRegex(RuntimeError, "damaged"):
-            self.read((2, 1), (3, 1))
+            self.read((0, 2, 1), (0, 3, 1))
+
+
+class MusicAndCards(unittest.TestCase):
+    STORY, TEXT, BLACK, CUT = (0, 0.9, 0.0), (credits.CARD + 10, 0.3, 0.0), (0, 0.02, 0.0), (0, 0.9, 40.0)
+
+    def answer(self, special, runs, segments=()):
+        """special: {second: reading}, everything else is story."""
+        class T:
+            data = dict.fromkeys(range(990, 1000))
+
+            def __init__(self, *a):
+                pass
+
+            def at(self, t):
+                return special.get(t, MusicAndCards.STORY)
+        with mock.patch.multiple(credits, detect=mock.Mock(return_value={"segments": list(segments)}), logo_mask=mock.Mock(), Tape=T,
+                                 snap=lambda p, t, k, d: (t, "audio"), walk_back=lambda p, t: t):
+            return credits.refined_credits("x.mkv", 1000.0, runs)
+
+    def test_a_black_moment_does_not_turn_music_into_credits(self):
+        music = [(830.0, 900.0, 0.9)]
+        self.assertIsNone(self.answer({}, music))
+        self.assertIsNone(self.answer({850: self.BLACK}, music))
+        self.assertIsNone(self.answer({910: self.BLACK}, music))
+        self.assertEqual(self.answer({t: self.TEXT for t in range(860, 890)}, music)["start"], 860.0)
+
+    def test_music_after_the_credits_does_not_move_them(self):
+        special = {t: self.TEXT for t in range(830, 870)}
+        special.update({875: self.CUT, 880: self.CUT})
+        got = self.answer(special, [(900.0, 950.0, 0.9)], [(830.0, 870.0)])
+        self.assertEqual((got["start"], got["end"]), (830.0, 870.0))
 
 
 class LastSeconds(unittest.TestCase):
@@ -159,6 +186,16 @@ class LastSeconds(unittest.TestCase):
         self.assertEqual(credits.real_end(self.tape(985), 900, 1000.0, 1000.0), 985.0)
         self.assertEqual(credits.real_end(self.tape(2000), 900, 1000.0, 1000.0), 1000.0)      # credits to the very end
         self.assertEqual(credits.real_end(self.tape(985), 900, 970.0, 1000.0), 970.0)         # the end was found already
+        self.assertEqual(credits.real_end(self.tape(955), 900, 1000.0, 1000.0), 955.0)        # a long last scene
+        closing = self.tape(985)
+        seen = closing.at
+        closing.at = lambda t: (0, 0.0, 0.0) if t >= 998 else seen(t)
+        self.assertEqual(credits.real_end(closing, 900, 1000.0, 1000.0), 985.0)               # the file closes with black
+
+    def test_the_longest_matching_folder_wins(self):
+        maps = [("/media", "H:/series"), ("/media/private", "D:/private")]
+        self.assertEqual(server.local_path("/media/private/a.mkv", maps), "D:/private/a.mkv")
+        self.assertEqual(server.local_path("/media/privates/a.mkv", maps), "H:/series/privates/a.mkv")
 
     def test_folders_file(self):
         with tempfile.TemporaryDirectory() as d:
@@ -318,6 +355,7 @@ class SharedPicture(unittest.TestCase):
         """find_intro() on drawn videos: the same titles from 60 to 100 in every episode, then what `kind` says."""
         import zlib
         import media
+        dates = {"date": (102, 105, 110), "early date": (101, 105, 110), "date in long black": (102, 105, 127)}
 
         def video(path, start, length, fps, w, h, gray=False, bars=False):
             for k in range(int(round(length * fps))):
@@ -325,9 +363,11 @@ class SharedPicture(unittest.TestCase):
                 me = path == "x.mkv"
                 if 60 <= t < 100:
                     seed = int(t * 2)
-                elif (kind == "date" and 100 <= t < 110) or (kind == "late black" and me and 104 <= t < 110):
+                elif kind == "common again" and 104 <= t < 108:
+                    seed = int(t * 2)
+                elif (kind in dates and 100 <= t < dates[kind][2]) or (kind == "late black" and me and 104 <= t < 110):
                     f = np.zeros((h, w), np.uint8)
-                    if kind == "date" and me and 102 <= t < 105:
+                    if kind in dates and me and dates[kind][0] <= t < dates[kind][1]:
                         f[int(h * .55), int(w * .4):int(w * .55)] = 200
                     yield f
                     continue
@@ -342,6 +382,13 @@ class SharedPicture(unittest.TestCase):
 
     def test_whole_way_a_date_only_this_episode_has_stays(self):
         self.assertAlmostEqual(self.whole_way("date")["end"], 102.0, delta=0.3)
+
+    def test_whole_way_other_dates(self):
+        self.assertAlmostEqual(self.whole_way("early date")["end"], 101.0, delta=0.3)
+        self.assertAlmostEqual(self.whole_way("date in long black")["end"], 102.0, delta=0.3)
+
+    def test_whole_way_equal_pictures_after_a_scene_are_not_followed(self):
+        self.assertAlmostEqual(self.whole_way("common again")["end"], 100.0, delta=0.3)
 
     def test_whole_way_a_black_gap_later_in_the_story_is_not_the_end(self):
         self.assertAlmostEqual(self.whole_way("late black")["end"], 100.0, delta=0.3)

@@ -121,6 +121,12 @@ def steady(tape, t):
     return tape.at(t)[0] >= CARD and max(tape.at(t - 1)[0], tape.at(t + 1)[0]) >= CARD
 
 
+def has_card(tape, a, b):
+    """Text that stays, or some seconds of a plain card. A black moment alone proves nothing."""
+    span = range(int(a), int(b))
+    return any(steady(tape, t) for t in span) or sum(BLACK_ENT < tape.at(t)[1] <= CARD_ENT for t in span) >= 5
+
+
 def story_cut(tape, t):
     """A hard cut to a full picture without any text. Names over a montage keep some text on screen between the cuts."""
     cells, ent, jump = tape.at(t)
@@ -136,6 +142,8 @@ def follow_music(tape, card, runs):
     if music is None:
         return card
     later = first_card(tape, music, max_cuts=0)        # the music marks the place, so the first story cut ends the walk
+    if not has_card(tape, later, later + 40):
+        return card                                    # only music there, no credits
     cuts = sum(story_cut(tape, t) for t in range(int(card) + 1, int(later)))
     return later if later > card and cuts >= 2 else card
 
@@ -243,17 +251,20 @@ def real_end(tape, start, end, dur):
     have = [t for t in tape.data if t >= dur - 5]
     if not have:
         return end
-    last = t = max(have)
-    while t > start and last - t < 40 and tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT:
+    last = max(have)
+    while last > start and tape.at(last)[0] < FAINT and tape.at(last)[1] <= BLACK_ENT:      # the file closes with black
+        last -= 1
+    t = last
+    while t > start and tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT:
         t -= 1
-    return float(t + 1) if 4 <= last - t < 40 and t > start else end
+    return float(t + 1) if last - t >= 4 and t > start else end
 
 
 def refined_credits(path, dur, runs, me=None, near=()):
     """runs: stretches of end audio shared with the neighbours, as (start, end, share).
     me: (offset, fingerprint) of this file's end audio. near: (file, offset, fingerprint) of each neighbour."""
     base = detect(path, dur)
-    raw, end, method = None, dur, "picture"
+    raw, end, method, music = None, dur, "picture", 0.0
     if base["segments"]:
         raw, end = base["segments"][-1]
         start = walk_back(path, raw)
@@ -263,8 +274,8 @@ def refined_credits(path, dur, runs, me=None, near=()):
         late = [r for r in runs if r[2] >= 0.6 and r[0] > dur * 0.8]
         if not late:
             return None
-        start, method = late[-1][0], "audio"
-        end = dur if dur - late[-1][1] < 15 else late[-1][1]
+        start, music, _ = late[-1]
+        method, end = "audio", dur if dur - music < 15 else music
     logo = logo_mask(path, dur)
     tape = Tape(path, dur, logo)
     card = first_card(tape, start, 40 if raw is not None else 90)
@@ -275,7 +286,7 @@ def refined_credits(path, dur, runs, me=None, near=()):
         if later > card:
             card, method = later, method + "+music"
     shared = closing_picture(path, dur, me, near, raw if raw is not None else start, card, logo) if me and len(near) >= 2 else None
-    if raw is None and shared is None and not any(steady(tape, t) or tape.at(t)[1] <= CARD_ENT for t in range(int(start), int(min(dur, start + 90)))):
+    if raw is None and shared is None and not has_card(tape, min(start, card), max(card + 2, music)):
         return None                                    # the same music and nothing else: it may play under a scene
     if shared is None:
         t, why = snap(path, card, "start", dur)

@@ -13,6 +13,7 @@
   #define ModelUrl "https://raw.githubusercontent.com/oyyd/frozen_east_text_detection.pb/master/frozen_east_text_detection.pb"
 #endif
 #define ModelSha "9b486f3c3eee77b4c8cc91a83892c37026cca7d29b79bf3b93772ccd2db58454"
+#define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1E3B0C-52B7-4C0E-9C39-7A4B1D0E8F25}_is1"
 #define Site "https://github.com/3bdALR7man-Ai/skipmark"
 
 [Setup]
@@ -297,13 +298,23 @@ begin
     Result := CustomMessage('ModelFailed');
 end;
 
+{ Was SkipMark itself installed in the chosen folder before? }
+function OwnFolder: Boolean;
+var
+  Before: String;
+begin
+  Result := False;
+  if RegQueryStringValue(HKA, '{#UninstallKey}', 'Inno Setup: App Path', Before) then
+    Result := CompareText(RemoveBackslashUnlessRoot(Before), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
   Result := '';
   { removing SkipMark later deletes these two folders, so they must be ours }
-  if not FileExists(ExpandConstant('{app}\unins000.exe')) and
+  if not OwnFolder and
     (DirExists(ExpandConstant('{app}\python')) or DirExists(ExpandConstant('{app}\engine'))) then
   begin
     Result := CustomMessage('NotOurs');
@@ -326,21 +337,30 @@ begin
     end;
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+{ Only plugins an earlier setup put there, except those that stay. }
+procedure RemovePlugins(KeepEmby, KeepJellyfin: Boolean);
 var
   Tasks: String;
 begin
-  if CurUninstallStep <> usUninstall then
-    Exit;
-  { only plugins this setup put there }
-  if not RegQueryStringValue(HKA, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1E3B0C-52B7-4C0E-9C39-7A4B1D0E8F25}_is1',
-    'Inno Setup: Selected Tasks', Tasks) then
+  if not RegQueryStringValue(HKA, '{#UninstallKey}', 'Inno Setup: Selected Tasks', Tasks) then
     Exit;
   Tasks := ',' + Tasks + ',';
-  if Pos(',emby,', Tasks) > 0 then
+  if (Pos(',emby,', Tasks) > 0) and not KeepEmby then
     MoveAway(EmbyData('') + '\plugins\SkipMark.Emby.dll');
-  if Pos(',jellyfin,', Tasks) > 0 then
+  if (Pos(',jellyfin,', Tasks) > 0) and not KeepJellyfin then
     MoveAway(JellyfinData('') + '\plugins\SkipMark\SkipMark.Jellyfin.dll');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    RemovePlugins(WizardIsTaskSelected('emby'), WizardIsTaskSelected('jellyfin'));
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RemovePlugins(False, False);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

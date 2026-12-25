@@ -112,8 +112,8 @@ def opening_pairs(a, near, at):
 
 
 def agreed(votes, asked):
-    """The common answer, or None when fewer than half of the neighbours have one or they do not agree."""
-    if len(votes) < max(1, min(2, asked)) or 2 * len(votes) < asked:
+    """The common answer, or None when fewer than two or fewer than half of the neighbours have one, or they do not agree."""
+    if len(votes) < 2 or 2 * len(votes) < asked:
         return None
     at = float(np.median(votes))
     return at if sum(abs(v - at) <= 1.0 for v in votes) >= min(2, len(votes)) else None
@@ -128,16 +128,21 @@ def opening_start(path, at, pairs):
     return found if found is not None and found <= at + 4.5 else None
 
 
-def last_equal(same, fps=FPS):
-    """Index just after the last equal stretch of at least HOLD seconds, or None."""
+def last_equal(same, fps=FPS, near=None):
+    """Index just after the equal stretch (at least HOLD seconds) that reaches `near` and goes on from there, or None.
+    Pictures that are equal again after a scene of their own are not followed: that scene is story."""
     hit = np.nonzero(same)[0]
     if not len(hit):
         return None
-    for part in reversed(np.split(hit, np.nonzero(np.diff(hit) > GAP * fps // FPS)[0] + 1)):
+    end = None
+    for part in np.split(hit, np.nonzero(np.diff(hit) > GAP * fps // FPS)[0] + 1):
         length = part[-1] - part[0] + 1
         if length >= HOLD * fps and len(part) >= 0.8 * length:
-            return int(part[-1]) + 1
-    return None
+            if end is None and near is None or part[0] <= (near if end is None else max(end, near or 0)) + 1.5 * fps:
+                end = int(part[-1]) + 1
+            else:
+                break
+    return end
 
 
 def opening_last(path, at, pairs):
@@ -145,7 +150,8 @@ def opening_last(path, at, pairs):
     The titles can go on long after the sound differs (a song with other words in every episode), so it reads on while they do."""
     lo, hi, found = max(0.0, at - 10), at + 8, None
     while hi - at <= LONGEST:
-        lasts = [last_equal(same, OPEN_FPS) for same in equal_frames(path, pairs, lo, hi - lo, OPEN_FPS, soft=True)]
+        near = ((at if found is None else found) - lo) * OPEN_FPS
+        lasts = [last_equal(same, OPEN_FPS, near) for same in equal_frames(path, pairs, lo, hi - lo, OPEN_FPS, soft=True)]
         now = agreed([lo + k / OPEN_FPS for k in lasts if k is not None], len(pairs))
         if now is None:
             break
@@ -153,23 +159,26 @@ def opening_last(path, at, pairs):
         if found < hi - 1.5:
             break
         lo, hi = hi - 5, hi + 30
-    if found is not None:                                  # black is the same in every episode too, but it is not a title
-        lo = max(0.0, found - 12)
-        wanted = [(path, lo)] + [(f, lo + shift) for f, shift in pairs if lo + shift >= 0]
-        with ThreadPoolExecutor(len(wanted)) as pool:
-            mine, *others = pool.map(lambda w: lettered(*w, found - lo, FPS), wanted)
-        if mine.any():                                     # lettering that only this episode has ("July 1945") is story
-            votes = np.zeros(len(mine), dtype=int)
-            for o in others:
-                if len(o):
-                    o = np.convolve(o, np.ones(2 * PLAY + 1), "same") > 0
-                    n = min(len(o), len(votes))
-                    votes[:n] += o[:n]
-            both = np.nonzero(mine & (votes >= max(1, min(2, len(others)))))[0]
-            if not len(both):
-                return None
-            found = min(found, lo + (both[-1] + 1) / FPS)
-    return found
+    if found is None:
+        return None
+    # Black is the same in every episode too, but it is not a title: go back to the last lettering or picture they share.
+    lo = max(0.0, at - 10)
+    wanted = [(path, lo)] + [(f, lo + shift) for f, shift in pairs if lo + shift >= 0]
+    with ThreadPoolExecutor(len(wanted)) as pool:
+        mine, *others = pool.map(lambda w: lettered(*w, found - lo, FPS), wanted)
+    votes = np.zeros(len(mine), dtype=int)
+    for o in others:
+        if len(o):
+            o = np.convolve(o > 0, np.ones(2 * PLAY + 1), "same") > 0
+            n = min(len(o), len(votes))
+            votes[:n] += o[:n]
+    alone = (mine == 1) & (votes < 2)                      # lettering on black that only this episode has ("July 1945") is story
+    for k in range(int((at - lo) * FPS), len(mine) - 2):
+        if alone[k:k + 3].all():
+            mine = mine[:k]
+            break
+    both = np.nonzero((mine > 0) & (votes[:len(mine)] >= 2))[0]
+    return min(found, lo + (both[-1] + 1) / FPS) if len(both) else None
 
 
 def same_opening(path, start, end, pairs):

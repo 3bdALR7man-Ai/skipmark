@@ -23,7 +23,7 @@ from media import duration_of
 from refine import opening_edge
 from shared import opening_last, opening_pairs, opening_start, same_opening
 
-VERSION = 12                   # part of the cache key: raise it when results can change
+VERSION = 13                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -77,16 +77,19 @@ def neighbours(path):
     mine = show_title(path)                   # several shows in one folder: take this one ("Show" and "Show 1999" are the same)
     best = scan([folder], lambda other: other.startswith(mine) or mine.startswith(other))
     if len(best) < 2:
-        best = scan([folder])
-    if len(best) < 2:
-        up = os.path.dirname(folder)
-        # Only when this folder holds a single episode, so unrelated shows are never mixed in.
-        if up != folder and sum(os.path.splitext(n)[1].lower() in VIDEO for n in os.listdir(folder)) <= 2:
-            title = show_title(path)
-            if not title:                     # "Ep01.mkv" says nothing about the show
-                return []
-            subs = sorted(e.path for e in os.scandir(up) if e.is_dir())[:200]
-            best = scan([up] + subs, lambda other: other == title)
+        try:
+            titles = [show_title(n) for n in os.listdir(folder) if os.path.splitext(n)[1].lower() in VIDEO]
+            if len(set(titles)) == len(titles):   # no title comes twice: the words before the number name the episode, not the show
+                best = scan([folder])
+            up = os.path.dirname(folder)
+            # Only when this folder holds a single episode, so unrelated shows are never mixed in.
+            if len(best) < 2 and up != folder and len(titles) <= 2:
+                if not mine:                      # "Ep01.mkv" says nothing about the show
+                    return []
+                subs = sorted(e.path for e in os.scandir(up) if e.is_dir())[:200]
+                best = scan([up] + subs, lambda other: other == mine)
+        except OSError:                           # a folder that may not be listed: nothing to compare with
+            pass
     return [best[e] for e in sorted(best, key=lambda e: abs(e - me[1]))[:NEIGHBOURS]]
 
 
@@ -169,63 +172,84 @@ def cache_file(path, near, refine=False, part=""):
     return os.path.join(CACHE, "result-" + hashlib.sha1(key.encode()).hexdigest() + ".json")
 
 
+def lasting(problem):
+    """A damaged file stays damaged. Anything else (busy, network, not finished) may be gone at the next try."""
+    return any(w in str(problem) for w in ("Invalid data", "moov atom not found", "EBML header parsing failed", "ended prematurely"))
+
+
+def remembered(names):
+    for name in names:
+        try:
+            with open(name, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):         # not analysed yet, or a damaged cache file
+            pass
+    return None
+
+
 def analyze(path, force=False, credits=True, refine=False, intros=True):
     """refine: move the credits start to the first card instead of keeping the Plex-style answer."""
     path = os.path.abspath(path)
-    near = neighbours(path)
-    full = cache_file(path, near, refine)
-    store = full if intros and credits else cache_file(path, near, refine, "i" if intros else "c")
+    ends = refine and credits                 # the closing music is wanted
 
-    def known():
-        for name in () if force else dict.fromkeys((full, store)):
-            try:
-                with open(name, encoding="utf-8") as f:
-                    return json.load(f)
-            except (OSError, ValueError):     # not analysed yet, or a damaged cache file
-                pass
-        return None
+    def places():
+        near = neighbours(path) if intros or ends else []
+        full = cache_file(path, near, refine)
+        return near, full, full if intros and credits else cache_file(path, near, refine, "i" if intros else "c")
 
-    answer = known()
+    near, full, store = places()
+    answer = None if force else remembered((full, store))
     if answer:
         return answer
     with LOCK:
-        answer = known()                  # the same file may have been asked for twice
+        near, full, store = places()          # the wait can be long: a file may have changed, or was asked for twice
+        answer = None if force else remembered((full, store))
         if answer:
             return answer
         dur = duration_of(path)
-        heads, tails, notes, sure = [], [], [], True
-        for f in near if intros or (refine and credits) else []:
+        notes, sure = [], True
+
+        def attempt(label, work):
+            """work(), or None and a note. One broken file or track must not stop the rest."""
+            nonlocal sure
             try:
-                d = duration_of(f)
-                if intros:
-                    heads.append((f, head(f, d)))
-                if refine and credits:
-                    tails.append((f, *tail(f, d)))
-            except NoSound:
-                notes.append(f"{os.path.basename(f)}: no sound track")
-            except Exception as exc:      # one broken neighbour must not stop the others
-                notes.append(f"{os.path.basename(f)}: {str(exc)[:120]}")
-                sure = sure and str(exc).startswith("cannot read duration")      # a damaged file stays damaged, anything else may pass
+                return work()
+            except NoSound as exc:
+                note = label + str(exc)
+            except Exception as exc:
+                note = label + str(exc)[:160]
+                sure = sure and lasting(exc)
+            if note not in notes:
+                notes.append(note)
+            return None
+
+        heads, tails = [], []
+        for f in near:
+            label = os.path.basename(f) + ": "
+            d = attempt(label, lambda: duration_of(f))
+            if d is None:
+                continue
+            a = attempt(label, lambda: head(f, d)) if intros else None
+            if a is not None:
+                heads.append((f, a))
+            b = attempt(label, lambda: tail(f, d)) if ends else None
+            if b is not None:
+                tails.append((f, *b))
         intro, runs, me, opening, found = None, [], None, None, None
         with ThreadPoolExecutor(1) as side:                # the opening is worked out while the credits are
-            try:
-                if near and intros:
-                    opening = side.submit(find_intro, path, dur, head(path, dur), heads)
-                if near and refine and credits:
-                    off, a = me = tail(path, dur)
+            if near and intros:
+                a = attempt("", lambda: head(path, dur))
+                if a is not None:
+                    opening = side.submit(find_intro, path, dur, a, heads)
+            if near and ends:
+                me = attempt("", lambda: tail(path, dur))
+                if me is not None:
+                    off, a = me
                     runs = [(off + s, off + e, share) for s, e, share in tail_runs(a, [b for _, _, b in tails])]
-            except NoSound as exc:        # picture only
-                notes.append(str(exc))
-            except RuntimeError as exc:   # the sound could not be read this time: answer from the picture, ask again next time
-                notes.append(str(exc)[:160])
-                sure = False
             if credits:
                 found = refined_credits(path, dur, runs, me, tails) if refine else find_credits(path, dur)
-            try:
-                intro = opening and opening.result()
-            except RuntimeError as exc:
-                notes.append(str(exc)[:160])
-                sure = False
+            if opening:
+                intro = attempt("", opening.result)
         result = {"file": path, "duration": round(dur, 3), "neighbours": len(near), "intro": intro,
                   "credits": found, "device": plex_credits.DEVICE, "notes": notes}
         if sure:
@@ -235,7 +259,9 @@ def analyze(path, force=False, credits=True, refine=False, intros=True):
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(result, f, ensure_ascii=False, indent=1)
                 os.replace(tmp, store)
-            except OSError as exc:        # full disk or locked folder: the answer is still good
+                if force and store != full and os.path.exists(full):
+                    os.remove(full)           # asked again on purpose: the older full answer must not win next time
+            except OSError as exc:            # full disk or locked folder: the answer is still good
                 notes.append(f"result not remembered: {exc}"[:160])
         return result
 

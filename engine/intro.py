@@ -5,6 +5,7 @@ Works on any list of video files that share an opening. Reads the media only; ca
 import hashlib
 import os
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -51,16 +52,15 @@ def fingerprint(path, seconds, start=0):
         time.sleep(1)
         r = _listen(path, seconds, start)
     fp = np.frombuffer(r.stdout[:len(r.stdout) // 4 * 4], dtype="<u4").copy()
-    if not len(fp):
+    if r.returncode or not len(fp):            # half of the sound would give a wrong answer
         raise RuntimeError("no audio fingerprint: " + (r.stderr.decode("utf-8", "ignore").strip()[-200:] or f"ffmpeg exit code {r.returncode}"))
-    if not r.returncode:                       # an interrupted reading is used once, never remembered
-        part = f"{cached}.{os.getpid()}.npy"   # a half-written file must never be read as a fingerprint
-        try:
-            os.makedirs(CACHE, exist_ok=True)
-            np.save(part, fp)
-            os.replace(part, cached)
-        except OSError:                        # full disk or locked folder: slower, but still an answer
-            pass
+    part = f"{cached}.{os.getpid()}.npy"       # a half-written file must never be read as a fingerprint
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        np.save(part, fp)
+        os.replace(part, cached)
+    except OSError:                            # full disk or locked folder: slower, but still an answer
+        pass
     return fp
 
 
@@ -101,6 +101,7 @@ def runs(a, b, shift):
     return out
 
 
+KEEP = threading.Lock()
 SEEN = {}                    # the last comparisons: one analysis asks for the same pair several times
 
 
@@ -114,9 +115,10 @@ def compare(a, b):
         for s, e in runs(a, b, shift):
             ra.append((s, e))
             rb.append((s + shift, e + shift))
-    if len(SEEN) >= 32:
-        SEEN.clear()
-    SEEN[id(a), id(b)] = a, b, (ra, rb)
+    with KEEP:
+        while len(SEEN) >= 64:
+            del SEEN[next(iter(SEEN))]
+        SEEN[id(a), id(b)] = a, b, (ra, rb)
     return ra, rb
 
 

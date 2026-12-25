@@ -16,11 +16,11 @@ def frames(path, start, length):
     return np.stack(fs).astype(np.int16) if fs else np.zeros((0, H, W), np.int16)
 
 
-def lettered(path, start, length, fps=FPS, on_black=False):
-    """Per frame: is anything on it as bright as a title? Read larger than the rest: small credits on black vanish at 64 x 36.
-    on_black: and is the rest of the frame black?"""
-    return np.array([(f >= LETTERING).sum() >= 3 and not (on_black and np.percentile(f, 90) >= 28)
-                     for f in media.frames(path, start, length, fps, 160, 90, gray=True, bars=True)], dtype=bool)
+def lettered(path, start, length, fps=FPS):
+    """Per frame: 0 nothing as bright as a title, 1 lettering on black, 2 a picture.
+    Read larger than the rest: small credits on black vanish at 64 x 36."""
+    return np.array([0 if (f >= LETTERING).sum() < 3 else 1 if np.percentile(f, 90) < 28 else 2
+                     for f in media.frames(path, start, length, fps, 160, 90, gray=True, bars=True)], dtype=np.int8)
 
 
 def after_cards(lit, others, ref, end):
@@ -29,14 +29,17 @@ def after_cards(lit, others, ref, end):
     The name of the episode on black belongs to the opening: the neighbours show a card at the same moment. Lettering that only
     this episode has ("July 1945") belongs to the story, and so does whatever comes after the first card."""
     hit = np.nonzero(lit[:end])[0]
-    groups = [g for g in np.split(hit, np.nonzero(np.diff(hit) > 1.5 * FPS)[0] + 1) if len(g) and g[-1] > ref]
-    if not groups:
-        return ref, end
-    first = groups[0]
-    votes = sum(o[first[0]:first[-1] + 1].mean() >= 0.5 for o in others if len(o) > first[0])
-    if first[0] > ref and votes < max(2, len(others) / 2):
-        return ref, int(first[0])
-    return int(first[-1]), int(groups[1][0]) if len(groups) > 1 else end
+    hit = hit[hit > ref]
+    groups = [g for g in np.split(hit, np.nonzero(np.diff(hit) > 1.5 * FPS)[0] + 1) if len(g)]
+    for k, g in enumerate(groups):
+        if g[-1] <= ref + FPS / 2:                  # the last title fades out
+            ref = int(g[-1])
+            continue
+        votes = sum(len(o) > g[-1] and (o[g[0]:g[-1] + 1] == 1).mean() >= 0.5 for o in others)
+        if votes < max(2, len(others) / 2):
+            return ref, int(g[0])
+        return int(g[-1]), int(groups[k + 1][0]) if k + 1 < len(groups) else end
+    return ref, end
 
 
 def events(f):
@@ -75,7 +78,7 @@ def opening_edge(path, t, kind, duration, exact=False, pairs=()):
     if kind == "end" and blacks:
         length = min(duration, t + after) - lo
         lit = lettered(path, lo, length)
-        others = [lettered(p, lo + shift, length, on_black=True) for p, shift in pairs if lo + shift >= 0]
+        others = [lettered(p, lo + shift, length) for p, shift in pairs if lo + shift >= 0]
     near = []
     for a, b in blacks:
         # A dark scene is not black: keep only the part around the darkest frame, on the side of the story.
@@ -90,6 +93,8 @@ def opening_edge(path, t, kind, duration, exact=False, pairs=()):
             off = (b - ref) / FPS
         else:
             off = (a - ref) / FPS
+            if off > 0.7 and any(ref - 0.7 * FPS <= c < a - FPS / 2 for c in cuts):
+                continue                       # the opening ended with that cut, the black gap comes later in the story
         other = a
         if kind == "end":                      # the name of the episode on black still belongs to the opening
             done, stop = after_cards(lit, others, max(a, ref), b)

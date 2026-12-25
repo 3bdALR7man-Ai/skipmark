@@ -3,7 +3,6 @@ import os
 import re
 import shutil
 import subprocess
-import threading
 
 import numpy as np
 
@@ -58,36 +57,18 @@ def frames(path, start, length, fps, width, height, gray=False, bars=False):
     shape = (height, width) if gray else (height, width, 3)
     fit = (f"scale={width}:{height}" if gray and not bars else
            f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
-    sent = 0
     for hw in (["-hwaccel", "auto"], []):
-        p = subprocess.Popen([FFMPEG, "-nostdin", "-v", "error", *hw, "-ss", f"{max(0.0, start):.3f}", "-t", f"{length:.3f}",
-                              "-i", path, "-map", "0:v:0", "-an", "-sn", "-vf", f"fps={fps},{fit}",
-                              "-pix_fmt", "gray" if gray else "bgr24", "-f", "rawvideo", "-"],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **QUIET)
-        got, stuck, ended = 0, [], False
-        # a network drive that went away must not hold the engine forever
-        late = threading.Timer(300 + 10 * length, lambda p=p, stuck=stuck: (stuck.append(True), p.kill()))
-        late.daemon = True
-        late.start()
-        try:
-            while True:
-                raw = p.stdout.read(size)
-                if len(raw) < size:
-                    ended = True
-                    break
-                got += 1
-                if got > sent:                 # the second reading goes on where the first one broke off
-                    sent = got
-                    yield np.frombuffer(raw, np.uint8).reshape(shape)
-        finally:
-            p.stdout.close()
-            if not ended:
-                p.kill()
-            p.wait()
-            late.cancel()
-        if stuck:
-            raise RuntimeError("reading the video took too long")
-        if got and not p.returncode:
-            return
-    if p.returncode:
+        try:                                   # a network drive that went away must not hold the engine forever
+            r = subprocess.run([FFMPEG, "-nostdin", "-v", "error", *hw, "-ss", f"{max(0.0, start):.3f}", "-t", f"{length:.3f}",
+                                "-i", path, "-map", "0:v:0", "-an", "-sn", "-vf", f"fps={fps},{fit}",
+                                "-pix_fmt", "gray" if gray else "bgr24", "-f", "rawvideo", "-"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300 + 10 * length, **QUIET)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("reading the video took too long") from None
+        n = len(r.stdout) // size
+        if n and not r.returncode:
+            break
+    if r.returncode:
         raise RuntimeError("the video cannot be read, the file may be damaged")
+    for k in range(n):
+        yield np.frombuffer(r.stdout, np.uint8, size, k * size).reshape(shape)

@@ -121,8 +121,8 @@ namespace SkipMark.Emby
         public bool WriteMarkers { get; set; } = false;
 
         [Title("Replace markers that are already there", "استبدل العلامات الموجودة")]
-        [Help("On = every marker that differs from the result is replaced, after a backup. Off = only fill in what is missing, and repair end markers that sit in the first half.",
-            "شغّال = يستبدل كل علامة تختلف عن نتيجته، وياخذ نسخة من القديم قبلها. مطفي = يعبّي الناقص، ويصلح علامة النهاية إذا كانت بالنص الأول من الحلقة.")]
+        [Help("On = every marker that differs from the result is replaced, after a backup. Off = only fill in what is missing, and repair end markers that sit in the first minute.",
+            "شغّال = يستبدل كل علامة تختلف عن نتيجته، وياخذ نسخة من القديم قبلها. مطفي = يعبّي الناقص، ويصلح علامة النهاية إذا كانت بأول دقيقة من الحلقة.")]
         public bool ReplaceExisting { get; set; } = false;
 
         [Title("Start as soon as I save", "ابدأ الفحص أول ما أحفظ")]
@@ -449,7 +449,7 @@ namespace SkipMark.Emby
                     run.videos++;
                     var now = repository.GetChapters(item);
                     var wantIntro = o.Intros && item is MediaBrowser.Controller.Entities.TV.Episode && (o.ReplaceExisting || !HasIntro(now));
-                    var wantCredits = o.Credits && (o.ReplaceExisting || !HasCredits(item, now));
+                    var wantCredits = o.Credits && (o.ReplaceExisting || !HasCredits(now));
                     if (!wantIntro && !wantCredits)
                     {
                         run.fine++;
@@ -517,22 +517,30 @@ namespace SkipMark.Emby
         private static bool HasIntro(List<ChapterInfo> chapters) =>
             chapters.Any(c => c.MarkerType == MarkerType.IntroStart || c.MarkerType == MarkerType.IntroEnd);
 
-        /// <summary>End credits in the first half of a video are a mistake (often 0:00): they count as missing.</summary>
-        private static bool HasCredits(BaseItem item, List<ChapterInfo> chapters) =>
-            chapters.Any(c => c.MarkerType == MarkerType.CreditsStart && c.StartPositionTicks > item.RunTimeTicks / 2);
+        /// <summary>End credits in the first minute are a mistake (often 0:00): they count as missing.</summary>
+        private static bool HasCredits(List<ChapterInfo> chapters) =>
+            chapters.Any(c => c.MarkerType == MarkerType.CreditsStart && c.StartPositionTicks > TimeSpan.TicksPerMinute);
 
         private bool Apply(BaseItem item, Segment intro, Segment credits, Options o)
         {
             // Read again: the analysis may have taken minutes, and somebody else may have filled the gap in the meantime.
             var chapters = repository.GetChapters(item);
             if (!o.ReplaceExisting && HasIntro(chapters)) intro = null;
-            if (!o.ReplaceExisting && HasCredits(item, chapters)) credits = null;
+            if (!o.ReplaceExisting && HasCredits(chapters)) credits = null;
 
             // Never write a marker that lies outside the video, for example when the file was replaced after the last library scan.
             var length = (item.RunTimeTicks ?? 0) / 1e7;
             if (intro != null && !(intro.start >= 0 && intro.end > intro.start && intro.end < length)) intro = null;
             if (credits != null && !(credits.start > length / 2 && credits.start < length)) credits = null;
-            if (intro != null && credits != null && intro.end > credits.start) intro = null;
+            // Together with the markers that stay, the opening must still end before the credits begin.
+            var introEnd = intro != null ? intro.end : chapters.Where(c => c.MarkerType == MarkerType.IntroEnd).Select(c => c.StartPositionTicks / 1e7).DefaultIfEmpty(0).Max();
+            var creditsStart = credits != null ? credits.start : chapters.Where(c => c.MarkerType == MarkerType.CreditsStart && c.StartPositionTicks > TimeSpan.TicksPerMinute)
+                .Select(c => c.StartPositionTicks / 1e7).DefaultIfEmpty(double.MaxValue).Min();
+            if (introEnd > creditsStart)
+            {
+                if (intro != null) intro = null;
+                else credits = null;
+            }
 
             var wanted = new List<ChapterInfo>();
             if (intro != null)
