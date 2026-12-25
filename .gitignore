@@ -1,0 +1,14 @@
+venv/
+__pycache__/
+bin/
+obj/
+dist/
+sdk-ref/
+*.pb
+*.pb.part
+# tests/ also holds local accuracy runs on private media: publish only these
+tests/*
+!tests/test_units.py
+!tests/make_demo.py
+!tests/emby_e2e.py
+!tests/jf_e2e.py

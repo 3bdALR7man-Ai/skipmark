@@ -1,0 +1,221 @@
+"""End credits.
+
+1. plex_credits.detect() finds the credit roll the way Plex does (one frame every 2 s).
+2. Around that point the picture is read again once per second and the start is moved to the first real credit card:
+   - text that also sits in the same place in the middle of the episode is a channel logo and is ignored;
+   - a small, weak patch of "text" is ignored (clothes, walls, props);
+   - the walk goes over short gaps between cards, and stops at story.
+3. refine.snap() puts the result on the cut or on the black gap.
+"""
+import cv2
+import numpy as np
+
+import media
+from plex_credits import detect, net
+from refine import snap
+
+W, H = 640, 360
+MAP_W, MAP_H = 160, 88           # size of the text map
+PICTURE = int(MAP_H * 0.76)      # rows below this belong to subtitles
+CARD = 24                        # text cells that make a frame a credit card
+FAINT = 6                        # fewer cells still count next to a card (first name scrolling in)
+CARD_ENT = 0.45                  # below this the frame is a plain card or black
+BLACK_ENT = 0.1                  # below this the frame is black
+BRIDGE = 12                      # seconds allowed between two cards
+CUT = 20                         # picture change (0-255) that counts as a hard cut
+MAX_CUTS = 2                     # more cuts than this between two texts: the earlier one is a sign in the story
+MAX_BACK = 600.0
+CHUNK = 20                       # seconds read at a time
+
+
+def entropy(img):
+    p = np.bincount(img.ravel(), minlength=256).astype(np.float64)
+    p = p[p > 0] / p.sum()
+    return float(-(p * np.log(p)).sum() / np.log(256))
+
+
+def text_map(img):
+    """Boolean map of where the picture holds text, subtitles excluded."""
+    n = net()
+    n.setInput(cv2.dnn.blobFromImage(img, 1.0, (W, 352), (123.68, 116.78, 103.94), True, False))
+    m = n.forward("feature_fusion/Conv_7/Sigmoid")[0, 0] >= 0.9
+    m[PICTURE:] = False
+    return m
+
+
+def logo_mask(path, dur, samples=16):
+    """Places that hold text again and again through the body of the episode: channel logos and watermarks."""
+    seen = np.zeros((MAP_H, MAP_W), dtype=np.int32)
+    for q in np.linspace(0.15, 0.75, samples):
+        for f in media.frames(path, dur * q, 1.0, 1, W, H):
+            seen += text_map(f)
+            break
+    return grow(seen >= max(3, samples // 5), 3)
+
+
+def grow(mask, by):
+    return cv2.dilate(mask.astype(np.uint8), np.ones((2 * by + 1, 2 * by + 1), np.uint8)).astype(bool) if mask.any() else mask
+
+
+class Tape:
+    """One reading per second (text cells, entropy, change since the previous second), fetched in chunks and kept."""
+
+    def __init__(self, path, dur, logo):
+        self.path, self.dur, self.logo, self.data = path, dur, logo, {}
+
+    def load(self, lo, hi):
+        lo, hi = max(0, int(lo)), int(min(hi, self.dur))
+        if all(t in self.data for t in range(lo, hi)):
+            return
+        before = None
+        for k, f in enumerate(media.frames(self.path, max(0, lo - 1), hi - max(0, lo - 1), 1, W, H)):
+            t = max(0, lo - 1) + k
+            small = cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
+            if t >= lo and t not in self.data:
+                jump = 0.0 if before is None else float(np.abs(small - before).mean())
+                self.data[t] = (int((text_map(f) & ~self.logo).sum()), entropy(f), jump)
+            before = small
+
+    def at(self, t):
+        if t not in self.data and 0 <= t < self.dur:
+            block = t // CHUNK * CHUNK
+            self.load(block, block + CHUNK)
+        return self.data.get(t, (0, 1.0, 0.0))
+
+
+def walk_back(path, start):
+    """Small dense rolls on a plain card start long before the first detector notices them: follow the plain cards back."""
+    seen, t, stop = [], start, False
+    while not stop and start - t < MAX_BACK and t > 0:
+        lo = max(0.0, t - 60)
+        fs = [f for f in media.frames(path, lo, t - lo, 0.5, W, H)]
+        if not fs:
+            break
+        for k in range(len(fs) - 1, -1, -1):
+            seen.append((lo + k * 2.0, fs[k] if entropy(fs[k]) <= CARD_ENT else None))
+            if len(seen) >= 3 and all(f is None for _, f in seen[-3:]):      # 6 s of story ends the walk
+                stop = True
+                break
+        t = lo
+    cards = [(at, f) for at, f in seen if f is not None]
+    if len(cards) < 3:
+        return start
+    sample = cards[::max(1, len(cards) // 40)]
+    texty = [at for at, f in sample if text_map(f).sum() >= 4]
+    if len(texty) < 2 or len(texty) < 0.3 * len(sample):
+        return start                                   # a dark scene, not a roll
+    first = lead = min(texty)
+    for at, f in seen:                                 # include the black gap that leads into the first card
+        if at < lead and lead - at <= 2.1 and f is not None and first - at <= 6:
+            lead = at
+    return lead
+
+
+def steady(tape, t):
+    """A credit card stays for more than one reading; a flicker of text on a face or a prop does not."""
+    return tape.at(t)[0] >= CARD and max(tape.at(t - 1)[0], tape.at(t + 1)[0]) >= CARD
+
+
+def story_cut(tape, t):
+    """A hard cut to a full picture without any text. Names over a montage keep some text on screen between the cuts."""
+    cells, ent, jump = tape.at(t)
+    return jump >= CUT and ent > CARD_ENT and cells < FAINT
+
+
+def follow_music(tape, card, runs):
+    """Text inside a scene (a map, a letter) can look like credits. When the closing music shared with the neighbours starts
+    a little later and the story clearly goes on until then, use the card that belongs to the music."""
+    if any(abs(a - card) <= 20 or a <= card <= b for a, b, _ in runs):
+        return card
+    music = next((a for a, _, share in runs if share >= 0.6 and 20 < a - card <= 120), None)
+    if music is None:
+        return card
+    later = first_card(tape, music, max_cuts=0)        # the music marks the place, so the first story cut ends the walk
+    cuts = sum(story_cut(tape, t) for t in range(int(card) + 1, int(later)))
+    return later if later > card and cuts >= 2 else card
+
+
+def shot_start(tape, first, limit=6):
+    """The title often fades in over its own background: go back to the cut that opened that shot."""
+    calm = []
+    for t in range(first, max(0, first - limit) - 1, -1):
+        jump = tape.at(t)[2]
+        if jump >= 15 and jump >= 2.5 * (np.median(calm) if calm else 0):
+            return t
+        calm.append(jump)
+    return first
+
+
+def first_card(tape, start, reach=40, max_cuts=MAX_CUTS):
+    """Second of the first credit card in the sequence around `start`.
+
+    reach: how far ahead the first card may be. max_cuts: story cuts allowed between two cards of one sequence.
+    """
+    begin = int(start)
+    # The first detector can fire a little early on a prop or a logo: move on to the first real card.
+    # A plain card right there is already the start, even when its lettering is too unusual for the text model.
+    ahead = next((t for t in range(begin, begin + 3) if tape.at(t)[1] <= CARD_ENT), None)
+    if ahead is None:
+        ahead = next((t for t in range(begin, begin + reach) if steady(tape, t)), None)
+    if ahead is None:
+        return start
+    first, t, black, story, cuts = ahead, ahead - 1, 0, 0, 0
+    while t >= max(0, start - MAX_BACK):
+        ent = tape.at(t)[1]
+        if steady(tape, t):
+            if cuts > max_cuts:
+                break
+            first, black, story, cuts = t, 0, 0, 0
+        elif ent <= BLACK_ENT:
+            black += 1
+        else:
+            story += 1
+            cuts += story_cut(tape, t)
+        # Story on the far side of a black gap is the end of the episode, so signs in it are not followed.
+        if first - t > BRIDGE or (black >= 2 and story > 2):
+            break
+        t -= 1
+    # The first name fades or scrolls in: follow the faint text that touches the first card.
+    t = first - 1
+    while t >= 0 and first - t <= 3 and tape.at(t)[0] >= FAINT:
+        first = t
+        t -= 1
+    if tape.at(first)[1] > CARD_ENT:                   # a card on black has no background shot of its own
+        first = shot_start(tape, first)
+    # The plain or black gap that leads into the card belongs to the credits.
+    t = first - 1
+    while t >= 0 and first - t <= 1 and tape.at(t)[1] <= CARD_ENT:
+        first = t
+        t -= 1
+    return float(first)
+
+
+def find_credits(path, dur, runs):
+    """runs: stretches of end audio shared with the neighbours, as (start, end, share)."""
+    base = detect(path, dur)
+    raw, end, method = None, dur, "picture"
+    if base["segments"]:
+        raw, end = base["segments"][-1]
+        start = walk_back(path, raw)
+        if start < raw:
+            method += "+walk-back"
+    else:
+        late = [r for r in runs if r[2] >= 0.6 and r[0] > dur * 0.8]
+        if not late:
+            return None
+        start, method = late[-1][0], "audio"
+        end = dur if dur - late[-1][1] < 15 else late[-1][1]
+    tape = Tape(path, dur, logo_mask(path, dur))
+    card = first_card(tape, start, 40 if raw is not None else 90)
+    if abs(card - start) > 1:
+        method += "+cards"
+    if raw is not None:
+        later = follow_music(tape, card, runs)
+        if later > card:
+            card, method = later, method + "+music"
+    t, why = snap(path, card, "start", dur)
+    if end - t < 3:
+        end = dur
+    agree = any(abs(r[0] - t) <= 20 or r[0] <= t <= r[1] for r in runs)
+    return {"start": round(float(t), 3), "end": round(float(end), 3), "confidence": "high" if agree and raw is not None else "medium",
+            "method": f"{method}+{why}", "plex_style": raw}

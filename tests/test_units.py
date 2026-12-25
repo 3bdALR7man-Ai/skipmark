@@ -1,0 +1,129 @@
+"""Fast checks without video files or the text model. Run: python -m unittest discover -s tests"""
+import argparse
+import os
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
+import credits  # noqa: E402
+import server  # noqa: E402
+import skipmark  # noqa: E402
+
+
+class Tape:
+    """Readings for first_card(): story everywhere except where the test says otherwise."""
+
+    def __init__(self, **spans):
+        self.spans = spans
+
+    def at(self, t):
+        for a, b, reading in self.spans.values():
+            if a <= t < b:
+                return reading
+        return (0, 0.9, 2.0)
+
+
+CARD, BLACK, CUT = (150, 0.6, 1.0), (0, 0.0, 0.0), (0, 0.8, 30.0)
+
+
+class Names(unittest.TestCase):
+    def test_numbers(self):
+        for path, want in {"/x/Show.S02E07.mkv": (2, 7), "/x/Show 3x04.mkv": (3, 4), "/x/Season 01/Ep09.mkv": (1, 9),
+                           "/x/Season 02/ALIKHTIYAR E28-Rip[1080p].mkv": (2, 28), "/x/الموسم 3/الحلقة 5.mkv": (3, 5),
+                           "/x/Some Movie (2020) 1080p.mkv": None, "/x/The One2 Film.mkv": None}.items():
+            self.assertEqual(skipmark.episode_key(path), want, path)
+
+    def test_neighbours_stay_in_the_show_and_season(self):
+        with tempfile.TemporaryDirectory() as d:
+            for p in ("A/Season 01/Ep01.mkv", "A/Season 01/Ep02.mkv", "A/Season 01/Ep03.mkv", "A/Season 02/Ep01.mkv",
+                      "B1/Ep01.mkv", "B2/Ep02.mkv", "B3/Ep03.mkv",
+                      "C/x1/Good.S01E01.mkv", "C/x2/Good.S01E02.mkv", "C/x3/Good.S01E03.mkv", "C/x0/Other.S01E02.mkv"):
+                os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True)
+                open(os.path.join(d, p), "w").close()
+
+            def near(p):
+                return sorted(os.path.relpath(x, d).replace(os.sep, "/") for x in skipmark.neighbours(os.path.join(d, p)))
+            self.assertEqual(near("A/Season 01/Ep01.mkv"), ["A/Season 01/Ep02.mkv", "A/Season 01/Ep03.mkv"])
+            self.assertEqual(near("B1/Ep01.mkv"), [])
+            self.assertEqual(near("C/x1/Good.S01E01.mkv"), ["C/x2/Good.S01E02.mkv", "C/x3/Good.S01E03.mkv"])
+
+
+class FirstCard(unittest.TestCase):
+    def test_early_answer_moves_to_the_card(self):
+        self.assertEqual(credits.first_card(Tape(card=(1015, 1100, CARD)), 1000), 1015)
+
+    def test_goes_back_over_a_gap_between_cards(self):
+        self.assertEqual(credits.first_card(Tape(one=(970, 985, CARD), two=(993, 1100, CARD)), 1000), 970)
+
+    def test_sign_before_a_black_gap_is_story(self):
+        self.assertEqual(credits.first_card(Tape(sign=(980, 984, CARD), black=(996, 1000, BLACK), roll=(1000, 1100, CARD)), 1000), 996)
+
+    def test_shop_sign_with_cuts_after_it_is_story(self):
+        tape = Tape(sign=(988, 992, CARD), a=(993, 994, CUT), b=(995, 996, CUT), c=(997, 998, CUT), roll=(1000, 1100, CARD))
+        self.assertEqual(credits.first_card(tape, 1000), 997)        # the cut that opens the credits background
+
+    def test_names_over_a_montage_are_one_sequence(self):
+        faint = (15, 0.86, 30.0)
+        self.assertEqual(credits.first_card(Tape(title=(990, 993, CARD), montage=(993, 1000, faint), names=(1000, 1100, CARD)), 1000), 990)
+
+    def test_cut_to_a_plain_card_is_the_start(self):
+        tape = Tape(scene=(998, 999, CUT), card=(1002, 1100, (90, 0.06, 34.0)))
+        self.assertEqual(credits.first_card(tape, 1001), 1002)
+
+    def test_last_story_cut_before_a_black_title_is_not_taken(self):
+        tape = Tape(cut=(1000, 1001, (0, 0.57, 27.0)), black=(1003, 1004, (0, 0.0, 14.8)), title=(1004, 1100, (125, 0.02, 2.0)))
+        self.assertEqual(credits.first_card(tape, 1004), 1003)
+
+    def test_map_in_a_scene_gives_way_to_the_closing_music(self):
+        tape = Tape(map=(1000, 1006, CARD), a=(1008, 1009, CUT), b=(1014, 1015, CUT), c=(1021, 1022, CUT), roll=(1030, 1200, CARD))
+        self.assertEqual(credits.follow_music(tape, 1000, [(1031, 1200, 1.0)]), 1030)
+        self.assertEqual(credits.follow_music(tape, 1000, []), 1000)
+        one = Tape(title=(1000, 1006, CARD), a=(1008, 1009, CUT), roll=(1030, 1200, CARD))      # a title, one cut, then the roll
+        self.assertEqual(credits.follow_music(one, 1000, [(1031, 1200, 1.0)]), 1000)
+        self.assertEqual(credits.follow_music(tape, 1000, [(1010, 1200, 1.0)]), 1000)
+
+    def test_map_shown_until_the_credits_gives_way_to_the_closing_music(self):
+        tape = Tape(map=(1000, 1006, CARD), a=(1007, 1008, CUT), b=(1010, 1011, CUT), again=(1016, 1024, CARD), c=(1024, 1025, CUT),
+                    first=(1026, 1027, (150, 0.6, 40.0)), roll=(1027, 1200, CARD))
+        self.assertEqual(credits.follow_music(tape, 1000, [(1028, 1200, 1.0)]), 1026)
+
+    def test_flicker_is_not_a_card(self):
+        self.assertEqual(credits.first_card(Tape(flicker=(1005, 1006, CARD), card=(1020, 1100, CARD)), 1000), 1020)
+
+    def test_no_card_keeps_the_first_answer(self):
+        self.assertEqual(credits.first_card(Tape(), 1000), 1000)
+
+
+class Service(unittest.TestCase):
+    def test_paths(self):
+        maps = [("/media", "H:/series"), ("/films/", "G:/movie/")]
+        self.assertEqual(server.local_path("/media/A/b.mkv", maps), "H:/series/A/b.mkv")
+        self.assertEqual(server.local_path("/media2/A/b.mkv", maps), "/media2/A/b.mkv")
+        self.assertEqual(server.local_path("/films/x.mkv", maps), "G:/movie/x.mkv")
+        with self.assertRaises(argparse.ArgumentTypeError):
+            server.mapping("/media")
+
+
+class Edl(unittest.TestCase):
+    def test_writes_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = {"file": os.path.join(d, "x.mkv"), "intro": {"start": 1.0, "end": 60.5}, "credits": {"start": 2400.0, "end": 2500.0}}
+            out = skipmark.write_edl(r)
+            with open(out) as f:
+                self.assertEqual(f.read(), "1.000\t60.500\t3\n2400.000\t2500.000\t3\n")
+            self.assertIsNone(skipmark.write_edl(r))
+
+
+class Logo(unittest.TestCase):
+    def test_grow(self):
+        m = np.zeros((credits.MAP_H, credits.MAP_W), bool)
+        self.assertFalse(credits.grow(m, 3).any())
+        m[10, 10] = True
+        self.assertEqual(int(credits.grow(m, 3).sum()), 49)
+
+
+if __name__ == "__main__":
+    unittest.main()

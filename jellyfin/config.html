@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head><title>SkipMark</title></head>
+<body>
+<div id="SkipMarkConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+  <div data-role="content"><div class="content-primary">
+    <form id="SkipMarkForm">
+      <h1>SkipMark</h1>
+      <div class="inputContainer">
+        <label class="inputLabel" for="smUrl">Engine address</label>
+        <input id="smUrl" type="text" is="emby-input" required />
+        <div class="fieldDescription">Jellyfin in Docker: http://host.docker.internal:8765</div>
+      </div>
+      <label class="emby-checkbox-label"><input id="smIntros" type="checkbox" is="emby-checkbox" /><span>Mark intros</span></label>
+      <label class="emby-checkbox-label"><input id="smCredits" type="checkbox" is="emby-checkbox" /><span>Mark end credits</span></label>
+      <label class="emby-checkbox-label"><input id="smMovies" type="checkbox" is="emby-checkbox" /><span>Include movies</span></label>
+      <button type="submit" is="emby-button" class="raised button-submit block"><span>Save</span></button>
+    </form>
+  </div></div>
+  <script>
+    (function () {
+      var id = '8b1f6a52-3c0e-4b7d-8f55-6a0f0d1e9c22';
+      var page = document.querySelector('#SkipMarkConfigPage');
+      page.addEventListener('pageshow', function () {
+        ApiClient.getPluginConfiguration(id).then(function (c) {
+          page.querySelector('#smUrl').value = c.EngineUrl;
+          page.querySelector('#smIntros').checked = c.Intros;
+          page.querySelector('#smCredits').checked = c.Credits;
+          page.querySelector('#smMovies').checked = c.Movies;
+        });
+      });
+      page.querySelector('#SkipMarkForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        ApiClient.getPluginConfiguration(id).then(function (c) {
+          c.EngineUrl = page.querySelector('#smUrl').value.trim();
+          c.Intros = page.querySelector('#smIntros').checked;
+          c.Credits = page.querySelector('#smCredits').checked;
+          c.Movies = page.querySelector('#smMovies').checked;
+          ApiClient.updatePluginConfiguration(id, c).then(Dashboard.processPluginConfigurationUpdateResult);
+        });
+      });
+    })();
+  </script>
+</div>
+</body>
+</html>
