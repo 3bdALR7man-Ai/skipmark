@@ -108,6 +108,7 @@
           if (!(s.Ok || s.ok)) state('#smEngine', 'bad', words.noAnswer);
           else if (problem) state('#smEngine', (s.Blocked || s.blocked) ? 'bad' : 'warn', problem);
           else state('#smEngine', 'good', words.running + device);
+          return !!(s.Ok || s.ok) && !(s.Blocked || s.blocked);
         }, function () { state('#smEngine', 'bad', words.error); });
       }
 
@@ -141,7 +142,7 @@
       }
 
       function save() {
-        var url = page.querySelector('#smUrl').value.trim(), intros = page.querySelector('#smIntros').checked,
+        var typed = new URL(page.querySelector('#smUrl').value.trim()), url = typed.origin + typed.pathname.replace(/\/+$/, ''), intros = page.querySelector('#smIntros').checked,
           credits = page.querySelector('#smCredits').checked, movies = page.querySelector('#smMovies').checked;
         return ApiClient.getPluginConfiguration(id).then(function (c) {
           c.EngineUrl = url;
@@ -198,8 +199,12 @@
         if (!ready()) return;
         lock(true);
         save().then(function () {
-          showEngine();
-          return findTask().then(function (t) {
+          return showEngine().then(function (ok) {
+            if (ok) return findTask();
+            say('bad', page.querySelector('#smEngine').textContent);      // a scan without the engine finds nothing
+            return null;
+          }).then(function (t) {
+            if (t === null) return null;
             if (!t) return showScan();
             var last = t.LastExecutionResult ? t.LastExecutionResult.StartTimeUtc : '';
             if (t.State !== 'Idle') return showScan();

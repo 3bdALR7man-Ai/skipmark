@@ -23,7 +23,7 @@ from media import duration_of
 from refine import opening_edge
 from shared import opening_last, opening_pairs, opening_start, same_opening
 
-VERSION = 13                   # part of the cache key: raise it when results can change
+VERSION = 14                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -53,7 +53,7 @@ def show_title(path):
     return re.sub(r"[\W_]+", " ", name[:m.start()] if m else name).strip().lower()
 
 
-def neighbours(path):
+def neighbours(path, trouble=None):
     """Closest episodes of the same season, one file per episode: same folder, else sibling folders (one per episode)."""
     me = episode_key(path)
     if not me:
@@ -65,7 +65,9 @@ def neighbours(path):
         for d in folders:
             try:
                 names = sorted(os.listdir(d))
-            except OSError:
+            except OSError as exc:
+                if trouble is not None and d == folder:
+                    trouble.append(f"the folder could not be read: {exc}"[:160])
                 continue
             for name in names:
                 if os.path.splitext(name)[1].lower() in VIDEO:
@@ -191,9 +193,10 @@ def analyze(path, force=False, credits=True, refine=False, intros=True):
     """refine: move the credits start to the first card instead of keeping the Plex-style answer."""
     path = os.path.abspath(path)
     ends = refine and credits                 # the closing music is wanted
+    trouble = []
 
     def places():
-        near = neighbours(path) if intros or ends else []
+        near = neighbours(path, trouble) if intros or ends else []
         full = cache_file(path, near, refine)
         return near, full, full if intros and credits else cache_file(path, near, refine, "i" if intros else "c")
 
@@ -202,12 +205,13 @@ def analyze(path, force=False, credits=True, refine=False, intros=True):
     if answer:
         return answer
     with LOCK:
+        trouble.clear()
         near, full, store = places()          # the wait can be long: a file may have changed, or was asked for twice
         answer = None if force else remembered((full, store))
         if answer:
             return answer
         dur = duration_of(path)
-        notes, sure = [], True
+        notes, sure = list(trouble), not trouble
 
         def attempt(label, work):
             """work(), or None and a note. One broken file or track must not stop the rest."""
@@ -252,15 +256,17 @@ def analyze(path, force=False, credits=True, refine=False, intros=True):
                 intro = attempt("", opening.result)
         result = {"file": path, "duration": round(dur, 3), "neighbours": len(near), "intro": intro,
                   "credits": found, "device": plex_credits.DEVICE, "notes": notes}
-        if sure:
+        if sure and places()[2] == store:     # not when a file was replaced in the meantime
             tmp = f"{store}.{os.getpid()}.tmp"
             try:
                 os.makedirs(CACHE, exist_ok=True)
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(result, f, ensure_ascii=False, indent=1)
                 os.replace(tmp, store)
-                if force and store != full and os.path.exists(full):
-                    os.remove(full)           # asked again on purpose: the older full answer must not win next time
+                for part in ("", "i", "c") if force else ():       # asked again on purpose: older answers must not come back
+                    old = cache_file(path, near, refine, part)
+                    if old != store and os.path.exists(old):
+                        os.remove(old)
             except OSError as exc:            # full disk or locked folder: the answer is still good
                 notes.append(f"result not remembered: {exc}"[:160])
         return result

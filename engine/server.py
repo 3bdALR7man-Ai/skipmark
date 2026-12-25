@@ -159,6 +159,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             found = analyze(path, bool(req.get("force")), refine=self.refine, intros=intros, credits=credits)
             Handler.done += 1
+            for note in found["notes"]:
+                print(f"note: {os.path.basename(path)}: {note}", file=sys.stderr, flush=True)
             Handler.last = os.path.basename(path), found["credits"] and found["credits"]["start"]
             self.reply(200, found)
         except (BrokenPipeError, ConnectionResetError):
@@ -211,7 +213,7 @@ def is_engine(pid):
     """Does this number belong to the same Python as ours? The answer on the port alone is no proof."""
     ours = {os.path.dirname(os.path.realpath(p)) for p in (sys.executable, getattr(sys, "_base_executable", None)) if p}
     program = program_of(pid)
-    return bool(program) and os.path.basename(program).lower().startswith("python") and os.path.normcase(os.path.dirname(os.path.realpath(program))) in {os.path.normcase(d) for d in ours}
+    return bool(program) and os.path.basename(program).lower() in ("python.exe", "pythonw.exe") + (() if os.name == "nt" else (os.path.basename(program),)) and os.path.normcase(os.path.dirname(os.path.realpath(program))) in {os.path.normcase(d) for d in ours}
 
 
 def listening(port):
@@ -237,8 +239,8 @@ def stop(port):
         return 1
     try:
         urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/stop", data=b"", method="POST"), timeout=5).close()
-    except urllib.error.HTTPError:            # engines before 0.4.0 cannot end themselves
-        if not is_engine(other["pid"]):
+    except urllib.error.HTTPError as exc:     # engines before 0.4.0 cannot end themselves
+        if exc.code != 404 or not is_engine(other["pid"]):
             print("the process behind this port is not the engine, left running")
             return 1
         os.kill(other["pid"], signal.SIGTERM)

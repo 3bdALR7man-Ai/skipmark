@@ -62,7 +62,7 @@ def frames(path, start, length, fps, width, height, gray=False, bars=False):
             r = subprocess.run([FFMPEG, "-nostdin", "-v", "error", *hw, "-ss", f"{max(0.0, start):.3f}", "-t", f"{length:.3f}",
                                 "-i", path, "-map", "0:v:0", "-an", "-sn", "-vf", f"fps={fps},{fit}",
                                 "-pix_fmt", "gray" if gray else "bgr24", "-f", "rawvideo", "-"],
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300 + 10 * length, **QUIET)
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120 + 3 * length, **QUIET)
         except subprocess.TimeoutExpired:
             raise RuntimeError("reading the video took too long") from None
         n = len(r.stdout) // size

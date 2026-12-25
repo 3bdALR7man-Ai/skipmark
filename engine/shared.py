@@ -129,19 +129,26 @@ def opening_start(path, at, pairs):
 
 
 def last_equal(same, fps=FPS, near=None):
-    """Index just after the equal stretch (at least HOLD seconds) that reaches `near` and goes on from there, or None.
+    """Index just after the equal stretch (at least HOLD seconds) around `near`, or None.
     Pictures that are equal again after a scene of their own are not followed: that scene is story."""
     hit = np.nonzero(same)[0]
     if not len(hit):
         return None
-    end = None
+    parts = []
     for part in np.split(hit, np.nonzero(np.diff(hit) > GAP * fps // FPS)[0] + 1):
         length = part[-1] - part[0] + 1
         if length >= HOLD * fps and len(part) >= 0.8 * length:
-            if end is None and near is None or part[0] <= (near if end is None else max(end, near or 0)) + 1.5 * fps:
-                end = int(part[-1]) + 1
-            else:
-                break
+            parts.append((int(part[0]), int(part[-1]) + 1))
+    if near is not None:                                   # start with the stretch that was running at `near`
+        begun = [k for k, p in enumerate(parts) if p[0] <= near]
+        parts = parts[begun[-1]:] if begun else [p for p in parts if p[0] <= near + 1.5 * fps][:1] + parts[1:]
+        if parts and not begun and parts[0][0] > near + 1.5 * fps:
+            return None
+    end = None
+    for first, last in parts:
+        if end is not None and first > end + 1.5 * fps:
+            break
+        end = last
     return end
 
 

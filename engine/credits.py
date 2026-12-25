@@ -97,7 +97,7 @@ def walk_back(path, start):
         if not fs:
             break
         for k in range(len(fs) - 1, -1, -1):
-            seen.append((lo + k * 2.0, fs[k] if entropy(fs[k]) <= CARD_ENT else None))
+            seen.append((lo + k * 2.0, fs[k].copy() if entropy(fs[k]) <= CARD_ENT else None))
             if len(seen) >= 3 and all(f is None for _, f in seen[-3:]):      # 6 s of story ends the walk
                 stop = True
                 break
@@ -122,9 +122,14 @@ def steady(tape, t):
 
 
 def has_card(tape, a, b):
-    """Text that stays, or some seconds of a plain card. A black moment alone proves nothing."""
-    span = range(int(a), int(b))
-    return any(steady(tape, t) for t in span) or sum(BLACK_ENT < tape.at(t)[1] <= CARD_ENT for t in span) >= 5
+    """Text that stays for some seconds, or a plain card that does. A black moment, a dark shot or one sign proves nothing."""
+    text = plain = 0
+    for t in range(int(a), int(b)):
+        text += steady(tape, t)
+        plain = plain + 1 if BLACK_ENT < tape.at(t)[1] <= CARD_ENT else 0
+        if text >= 4 or plain >= 8:
+            return True
+    return False
 
 
 def story_cut(tape, t):
@@ -251,13 +256,19 @@ def real_end(tape, start, end, dur):
     have = [t for t in tape.data if t >= dur - 5]
     if not have:
         return end
+    def story(t):
+        return tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT
+
     last = max(have)
     while last > start and tape.at(last)[0] < FAINT and tape.at(last)[1] <= BLACK_ENT:      # the file closes with black
         last -= 1
-    t = last
-    while t > start and tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT:
+    logo = last
+    while logo > start and last - logo < 8 and not story(logo):                             # or with the logo of a maker
+        logo -= 1
+    t = logo
+    while t >= start and story(t):
         t -= 1
-    return float(t + 1) if last - t >= 4 and t > start else end
+    return float(t + 1) if logo - t >= (4 if logo == last else 8) and t >= start else end
 
 
 def refined_credits(path, dur, runs, me=None, near=()):
@@ -286,7 +297,7 @@ def refined_credits(path, dur, runs, me=None, near=()):
         if later > card:
             card, method = later, method + "+music"
     shared = closing_picture(path, dur, me, near, raw if raw is not None else start, card, logo) if me and len(near) >= 2 else None
-    if raw is None and shared is None and not has_card(tape, min(start, card), max(card + 2, music)):
+    if raw is None and shared is None and (card > music or not has_card(tape, min(start, card), music + 3)):
         return None                                    # the same music and nothing else: it may play under a scene
     if shared is None:
         t, why = snap(path, card, "start", dur)
@@ -295,6 +306,8 @@ def refined_credits(path, dur, runs, me=None, near=()):
     if end - t < 3:
         end = dur
     end = real_end(tape, t, end, dur)
+    if end - t < 3:
+        return None                                    # a card of a moment with the story going on after it
     agree = any(abs(r[0] - t) <= 20 or r[0] <= t <= r[1] for r in runs)
     return {"start": round(float(t), 3), "end": round(float(end), 3), "confidence": "high" if agree and raw is not None else "medium",
             "method": f"{method}+{why}", "plex_style": raw}

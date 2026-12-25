@@ -164,6 +164,9 @@ class MusicAndCards(unittest.TestCase):
         self.assertIsNone(self.answer({}, music))
         self.assertIsNone(self.answer({850: self.BLACK}, music))
         self.assertIsNone(self.answer({910: self.BLACK}, music))
+        self.assertIsNone(self.answer({t: (0, 0.3, 0.0) for t in (840, 850, 860, 870, 880)}, music))      # dark shots
+        self.assertIsNone(self.answer({850: self.TEXT, 851: self.TEXT}, music))                           # a sign
+        self.assertIsNone(self.answer({t: self.TEXT for t in range(910, 920)}, music))                    # text after the music
         self.assertEqual(self.answer({t: self.TEXT for t in range(860, 890)}, music)["start"], 860.0)
 
     def test_music_after_the_credits_does_not_move_them(self):
@@ -171,6 +174,15 @@ class MusicAndCards(unittest.TestCase):
         special.update({875: self.CUT, 880: self.CUT})
         got = self.answer(special, [(900.0, 950.0, 0.9)], [(830.0, 870.0)])
         self.assertEqual((got["start"], got["end"]), (830.0, 870.0))
+        for more in ({t: (0, 0.3, 0.0) for t in (910, 915, 920, 925, 930)}, {920: self.TEXT, 921: self.TEXT}):
+            self.assertEqual(self.answer({**special, **more}, [(900.0, 950.0, 0.9)], [(830.0, 870.0)])["start"], 830.0)
+
+    def test_a_card_of_a_moment_is_not_the_end(self):
+        self.assertIsNone(self.answer({930: self.TEXT, 931: self.TEXT}, [], [(930.0, 932.0)]))
+
+    def test_a_logo_after_the_last_scene(self):
+        special = {t: self.TEXT for t in [*range(930, 985), 998, 999]}
+        self.assertEqual(self.answer(special, [], [(930.0, 1000.0)])["end"], 985.0)
 
 
 class LastSeconds(unittest.TestCase):
@@ -361,12 +373,17 @@ class SharedPicture(unittest.TestCase):
             for k in range(int(round(length * fps))):
                 t = start + k / fps + 1e-6
                 me = path == "x.mkv"
-                if 60 <= t < 100:
+                if 60 <= t < {"early story": 99, "own shot": 96}.get(kind, 100):
                     seed = int(t * 2)
-                elif kind == "common again" and 104 <= t < 108:
+                elif kind == "early story" and t < 104 and t >= 99:
+                    seed = zlib.crc32(path.encode())
+                elif (kind == "common again" and 104 <= t < 108) or (kind == "own shot" and 101 <= t < 108):
                     seed = int(t * 2)
-                elif (kind in dates and 100 <= t < dates[kind][2]) or (kind == "late black" and me and 104 <= t < 110):
+                elif (kind in dates and 100 <= t < dates[kind][2]) or (kind in ("late black", "early story") and me and 104 <= t < 110) \
+                        or (kind == "name and date" and 100 <= t < 110):
                     f = np.zeros((h, w), np.uint8)
+                    if kind == "name and date" and (101 <= t < 103 or (me and 103.5 <= t < 106)):
+                        f[int(h * .5), int(w * (.3 if me else .5)):int(w * (.45 if me else .7))] = 200
                     if kind in dates and me and dates[kind][0] <= t < dates[kind][1]:
                         f[int(h * .55), int(w * .4):int(w * .55)] = 200
                     yield f
@@ -386,6 +403,15 @@ class SharedPicture(unittest.TestCase):
     def test_whole_way_other_dates(self):
         self.assertAlmostEqual(self.whole_way("early date")["end"], 101.0, delta=0.3)
         self.assertAlmostEqual(self.whole_way("date in long black")["end"], 102.0, delta=0.3)
+
+    def test_whole_way_a_date_right_after_the_name_of_the_episode_stays(self):
+        self.assertAlmostEqual(self.whole_way("name and date")["end"], 103.5, delta=0.3)
+
+    def test_whole_way_music_over_the_first_scene(self):
+        self.assertAlmostEqual(self.whole_way("early story")["end"], 99.0, delta=0.5)
+
+    def test_whole_way_a_shot_of_its_own_before_the_music_ends(self):
+        self.assertLess(self.whole_way("own shot")["end"], 101.5)
 
     def test_whole_way_equal_pictures_after_a_scene_are_not_followed(self):
         self.assertAlmostEqual(self.whole_way("common again")["end"], 100.0, delta=0.3)
@@ -450,7 +476,7 @@ class Memory(unittest.TestCase):
     def analyze(self, folder, problem):
         video = os.path.join(folder, "x.mkv")
         open(video, "w").close()
-        with mock.patch.multiple(skipmark, CACHE=os.path.join(folder, "cache"), duration_of=lambda p: 2600.0, neighbours=lambda p: ["n.mkv"],
+        with mock.patch.multiple(skipmark, CACHE=os.path.join(folder, "cache"), duration_of=lambda p: 2600.0, neighbours=lambda p, trouble=None: ["n.mkv"],
                                  head=mock.Mock(side_effect=problem), find_credits=lambda p, d: {"start": 2500.0, "end": 2600.0}):
             got = skipmark.analyze(video)
         return got, os.path.isdir(os.path.join(folder, "cache"))

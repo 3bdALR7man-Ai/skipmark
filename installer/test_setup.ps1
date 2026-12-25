@@ -92,10 +92,14 @@ $h = $null
 foreach ($i in 1..60) { $h = Health; if ($h) { break }; Start-Sleep 1 }
 Check "the engine runs before the removal" ($h.ok)
 
+Set-Content "$app\python\mine.txt" "keep"       # a file somebody put there
+Set-Content "$dll.old" "keep"
 Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
 foreach ($i in 1..30) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }
 Check "uninstall stops the engine" (-not (Health))
 Check "uninstall removes the program" (-not (Test-Path "$app\engine"))
 Check "uninstall removes the plugins" (-not ((Test-Path "$emby\plugins\SkipMark.Emby.dll") -or (Test-Path "$jelly\plugins\SkipMark\SkipMark.Jellyfin.dll")))
-Check "uninstall leaves no old plugin file" (-not (Test-Path "$dll.old"))
+Check "uninstall leaves no old plugin file" (-not (Test-Path "$dll.skipmark-old"))
+Check "uninstall keeps files that are not its own" ((Test-Path "$app\python\mine.txt") -and (Test-Path "$dll.old"))
+Check "nothing else is left" (@(Get-ChildItem $app -Recurse -File).Count -eq 1)
 Check "uninstall removes the startup shortcut" (-not (Test-Path $startup))

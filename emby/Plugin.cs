@@ -533,14 +533,11 @@ namespace SkipMark.Emby
             if (intro != null && !(intro.start >= 0 && intro.end > intro.start && intro.end < length)) intro = null;
             if (credits != null && !(credits.start > length / 2 && credits.start < length)) credits = null;
             // Together with the markers that stay, the opening must still end before the credits begin.
-            var introEnd = intro != null ? intro.end : chapters.Where(c => c.MarkerType == MarkerType.IntroEnd).Select(c => c.StartPositionTicks / 1e7).DefaultIfEmpty(0).Max();
             var creditsStart = credits != null ? credits.start : chapters.Where(c => c.MarkerType == MarkerType.CreditsStart && c.StartPositionTicks > TimeSpan.TicksPerMinute)
                 .Select(c => c.StartPositionTicks / 1e7).DefaultIfEmpty(double.MaxValue).Min();
-            if (introEnd > creditsStart)
-            {
-                if (intro != null) intro = null;
-                else credits = null;
-            }
+            if (intro != null && intro.end > creditsStart) intro = null;
+            var introEnd = intro != null ? intro.end : chapters.Where(c => c.MarkerType == MarkerType.IntroEnd).Select(c => c.StartPositionTicks / 1e7).DefaultIfEmpty(0).Max();
+            if (credits != null && introEnd > credits.start) credits = null;
 
             var wanted = new List<ChapterInfo>();
             if (intro != null)

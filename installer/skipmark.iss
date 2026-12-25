@@ -129,12 +129,12 @@ Filename: "http://127.0.0.1:8765/"; Description: "{cm:OpenStatus}"; Flags: posti
 Filename: "{app}\python\python.exe"; Parameters: """{app}\engine\server.py"" --stop"; Flags: runhidden; RunOnceId: "StopEngine"
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\python"
-Type: filesandordirs; Name: "{app}\engine"
+Type: files; Name: "{app}\engine\east_public.pb"
 
 [Code]
 var
   Download: TDownloadWizardPage;
+  Before: String;
 
 function EmbyData(Param: String): String;
 begin
@@ -197,9 +197,9 @@ end;
 { A running server holds its plugin file: it cannot be overwritten or deleted, but it can be renamed. }
 procedure MoveAway(Name: String);
 begin
-  DeleteFile(Name + '.old');
+  DeleteFile(Name + '.skipmark-old');
   if FileExists(Name) and not DeleteFile(Name) then
-    if not RenameFile(Name, Name + '.old') then
+    if not RenameFile(Name, Name + '.skipmark-old') then
       Log('still in use: ' + Name);
 end;
 
@@ -313,7 +313,7 @@ var
   Code: Integer;
 begin
   Result := '';
-  { removing SkipMark later deletes these two folders, so they must be ours }
+  { files of the same name would be overwritten, so these two folders must be ours }
   if not OwnFolder and
     (DirExists(ExpandConstant('{app}\python')) or DirExists(ExpandConstant('{app}\engine'))) then
   begin
@@ -337,14 +337,17 @@ begin
     end;
 end;
 
-{ Only plugins an earlier setup put there, except those that stay. }
-procedure RemovePlugins(KeepEmby, KeepJellyfin: Boolean);
-var
-  Tasks: String;
+function TasksBefore: String;
 begin
-  if not RegQueryStringValue(HKA, '{#UninstallKey}', 'Inno Setup: Selected Tasks', Tasks) then
-    Exit;
-  Tasks := ',' + Tasks + ',';
+  if RegQueryStringValue(HKA, '{#UninstallKey}', 'Inno Setup: Selected Tasks', Result) then
+    Result := ',' + Result + ','
+  else
+    Result := '';
+end;
+
+{ Only plugins an earlier setup put there, except those that stay. }
+procedure RemovePlugins(Tasks: String; KeepEmby, KeepJellyfin: Boolean);
+begin
   if (Pos(',emby,', Tasks) > 0) and not KeepEmby then
     MoveAway(EmbyData('') + '\plugins\SkipMark.Emby.dll');
   if (Pos(',jellyfin,', Tasks) > 0) and not KeepJellyfin then
@@ -354,13 +357,42 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
-    RemovePlugins(WizardIsTaskSelected('emby'), WizardIsTaskSelected('jellyfin'));
+    Before := TasksBefore;
+  if CurStep = ssPostInstall then
+    RemovePlugins(Before, WizardIsTaskSelected('emby'), WizardIsTaskSelected('jellyfin'));
+end;
+
+{ Python leaves its own __pycache__ folders behind. Everything else that setup did not put there stays. }
+procedure Tidy(Dir: String);
+var
+  Found: TFindRec;
+begin
+  if FindFirst(Dir + '\*', Found) then
+  begin
+    try
+      repeat
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (Found.Name <> '.') and (Found.Name <> '..') then
+          if Found.Name = '__pycache__' then
+            DelTree(Dir + '\' + Found.Name, True, True, True)
+          else
+            Tidy(Dir + '\' + Found.Name);
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+  end;
+  RemoveDir(Dir);                             { only when it is empty }
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
-    RemovePlugins(False, False);
+    RemovePlugins(TasksBefore, False, False);
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Tidy(ExpandConstant('{app}\python'));
+    Tidy(ExpandConstant('{app}\engine'));
+  end;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

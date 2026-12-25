@@ -27,19 +27,28 @@ def after_cards(lit, others, ref, end):
     """(last frame of the opening, first frame that must not be skipped) inside a black stretch that ends at `end`.
 
     The name of the episode on black belongs to the opening: the neighbours show a card at the same moment. Lettering that only
-    this episode has ("July 1945") belongs to the story, and so does whatever comes after the first card."""
+    this episode has ("July 1945") belongs to the story, and so does whatever comes well after the last such card."""
     hit = np.nonzero(lit[:end])[0]
     hit = hit[hit > ref]
-    groups = [g for g in np.split(hit, np.nonzero(np.diff(hit) > 1.5 * FPS)[0] + 1) if len(g)]
-    for k, g in enumerate(groups):
-        if g[-1] <= ref + FPS / 2:                  # the last title fades out
-            ref = int(g[-1])
+    votes = np.zeros(len(lit), dtype=int)
+    for o in others:
+        if len(o):
+            card = np.convolve(o == 1, np.ones(2 * (FPS // 4) + 1), "same") > 0        # a quarter of a second of play
+            n = min(len(card), len(votes))
+            votes[:n] += card[:n]
+    last = None
+    for g in np.split(hit, np.nonzero(np.diff(hit) > FPS // 3)[0] + 1):
+        if not len(g):
             continue
-        votes = sum(len(o) > g[-1] and (o[g[0]:g[-1] + 1] == 1).mean() >= 0.5 for o in others)
-        if votes < max(2, len(others) / 2):
-            return ref, int(g[0])
-        return int(g[-1]), int(groups[k + 1][0]) if k + 1 < len(groups) else end
-    return ref, end
+        if last is None and g[-1] <= ref + FPS / 2:            # the last title fades out
+            ref = int(g[-1])
+        elif last is not None and g[0] - last > 1.5 * FPS:
+            return last, int(g[0])
+        elif len(g) >= 3:
+            if (votes[g] >= max(2, len(others) / 2)).mean() < 0.5:
+                return ref if last is None else last, int(g[0])
+            last = int(g[-1])
+    return ref if last is None else last, end
 
 
 def events(f):
@@ -93,7 +102,7 @@ def opening_edge(path, t, kind, duration, exact=False, pairs=()):
             off = (b - ref) / FPS
         else:
             off = (a - ref) / FPS
-            if off > 0.7 and any(ref - 0.7 * FPS <= c < a - FPS / 2 for c in cuts):
+            if off > 0.7 and any(ref - (0.7 if off < 2 else 2.5) * FPS <= c < a - FPS / 2 for c in cuts):
                 continue                       # the opening ended with that cut, the black gap comes later in the story
         other = a
         if kind == "end":                      # the name of the episode on black still belongs to the opening
