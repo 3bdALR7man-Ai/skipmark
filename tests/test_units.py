@@ -174,6 +174,35 @@ class SharedPicture(unittest.TestCase):
         with mock.patch.object(shared, "equal_frames", return_value=[np.concatenate([titles, story])] * 2):
             self.assertEqual(shared.opening_last("x.mkv", 100.0, [("a", 0), ("b", 0)]), 100.0)
 
+    def test_titles_that_go_on_after_the_shared_sound(self):
+        def frames(path, pairs, lo, length, fps, soft):       # the same picture until second 170, the shared sound ends at 100
+            return [np.arange(lo, lo + length, 1 / fps) < 170] * 2
+        with mock.patch.object(shared, "equal_frames", side_effect=frames):
+            self.assertAlmostEqual(shared.opening_last("x.mkv", 100.0, [("a", 0), ("b", 0)]), 170.0, delta=0.15)
+
+    def test_music_under_different_scenes_is_not_an_opening(self):
+        for shares, want in (((0.0, 0.0, 0.0), False), ((0.6, 0.5, 0.6), True), ((0.9, 0.0, 0.0), False), ((), False)):
+            same = [np.arange(100) < 100 * v for v in shares]
+            with mock.patch.object(shared, "equal_frames", return_value=same):
+                self.assertEqual(shared.same_opening("x.mkv", 148.0, 187.0, []), want, shares)
+
+    def test_two_neighbours_are_enough_when_the_picture_agrees(self):
+        others = [("n%d.mkv" % k, None) for k in range(7)]
+        with mock.patch.multiple(skipmark, exact_runs=mock.Mock(return_value=[]), consensus=mock.Mock(return_value=(100.0, 160.0, 2)),
+                                 opening_pairs=mock.Mock(return_value=[]), opening_start=mock.Mock(return_value=None),
+                                 opening_last=mock.Mock(return_value=None), opening_edge=lambda p, t, kind, d, exact=False: (t, "cut")):
+            with mock.patch.object(skipmark, "same_opening", return_value=True):
+                self.assertEqual(skipmark.find_intro("x.mkv", 2600.0, [], others)["confidence"], "medium")
+            with mock.patch.object(skipmark, "same_opening", return_value=False):
+                self.assertIsNone(skipmark.find_intro("x.mkv", 2600.0, [], others))
+
+    def test_same_opening_in_another_brightness(self):
+        a = np.random.default_rng(3).integers(40, 120, (4, shared.H, shared.W)).astype(np.float32)
+        brighter = a * 1.3 + 10
+        self.assertFalse(shared.alike(a, brighter).any())
+        self.assertTrue(shared.alike(a, brighter, any_tone=True).all())
+        self.assertFalse(shared.alike(a, brighter[:, ::-1], any_tone=True).any())      # another picture stays another picture
+
     def test_thin_shapes_slightly_apart_are_the_same_opening(self):
         a = np.zeros((4, shared.H, shared.W), np.uint8)
         for k in range(0, shared.W, 8):

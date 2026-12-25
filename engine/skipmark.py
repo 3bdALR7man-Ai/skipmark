@@ -20,9 +20,9 @@ from credits import find_credits, refined_credits
 from intro import CACHE, LAG, STEP, NoSound, compare, consensus, exact_runs, fingerprint
 from media import duration_of
 from refine import opening_edge
-from shared import opening_last, opening_pairs, opening_start
+from shared import opening_last, opening_pairs, opening_start, same_opening
 
-VERSION = 9                   # part of the cache key: raise it when results can change
+VERSION = 10                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -127,9 +127,10 @@ def find_intro(path, dur, a, others):
         return None
     s, e, support = got
     share = support / len(others)
-    if support < 2 or share < 0.3:
-        return None
     s, e = s + LAG, e + LAG
+    # Two neighbours are enough even in a season where most episodes have no opening, because the picture must agree as well.
+    if support < 2 or not same_opening(path, s, e, opening_pairs(a, others, (s + e) / 2)):
+        return None
     t0, w0 = opening_edge(path, s, "start", dur)
     if w0 != "file start":
         seen = opening_start(path, s, opening_pairs(a, others, s))

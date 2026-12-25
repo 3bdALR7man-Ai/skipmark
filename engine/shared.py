@@ -30,13 +30,15 @@ def soften(a):
     return a.reshape(len(a), a.shape[1] // 2, 2, a.shape[2] // 2, 2).mean(axis=(2, 4))
 
 
-def alike(a, b):
-    """Frame by frame: the same picture? Uses the pattern, so two dark scenes are not equal just for being dark."""
+def alike(a, b, any_tone=False):
+    """Frame by frame: the same picture? Uses the pattern, so two dark scenes are not equal just for being dark.
+    any_tone: a nearly perfect pattern counts at any brightness (one episode in HDR, the next one not)."""
     a, b = (x.reshape(len(x), -1).astype(np.float32) for x in (a, b))
     ma, mb, sa, sb = a.mean(1), b.mean(1), a.std(1), b.std(1)
     corr = ((a - ma[:, None]) * (b - mb[:, None])).mean(1) / np.maximum(sa * sb, 1e-6)
     near = np.abs(ma - mb) <= 12
-    return near & np.where((sa < FLAT) & (sb < FLAT), True, corr >= 0.85)
+    same = near & np.where((sa < FLAT) & (sb < FLAT), True, corr >= 0.85)
+    return same | ((sa >= FLAT) & (sb >= FLAT) & (corr >= 0.97)) if any_tone else same
 
 
 def first_equal(same, fps=FPS):
@@ -91,7 +93,7 @@ def equal_frames(path, pairs, lo, length, fps=FPS, soft=False):
         other = ready(grab(f, lo + shift - PLAY / FPS, length + 2 * PLAY / FPS, fps))
         n = min(len(mine), len(other) - 2 * play)
         if n >= HOLD * fps:
-            out.append(np.any([alike(mine[:n], other[p:p + n]) for p in range(2 * play + 1)], axis=0))
+            out.append(np.any([alike(mine[:n], other[p:p + n], any_tone=soft) for p in range(2 * play + 1)], axis=0))
     return out
 
 
@@ -124,11 +126,40 @@ def opening_start(path, at, pairs):
     return found if found is not None and found <= at + 4.5 else None
 
 
+def last_equal(same, fps=FPS):
+    """Index just after the last equal stretch of at least HOLD seconds, or None."""
+    hit = np.nonzero(same)[0]
+    if not len(hit):
+        return None
+    for part in reversed(np.split(hit, np.nonzero(np.diff(hit) > GAP * fps // FPS)[0] + 1)):
+        length = part[-1] - part[0] + 1
+        if length >= HOLD * fps and len(part) >= 0.8 * length:
+            return int(part[-1]) + 1
+    return None
+
+
 def opening_last(path, at, pairs):
-    """Last second at which the picture is still the same in every episode, near the end of the shared sound, or None."""
-    lo = max(0.0, at - 10)
-    lasts = [(len(same), first_equal(same[::-1], OPEN_FPS)) for same in equal_frames(path, pairs, lo, at + 8 - lo, OPEN_FPS, soft=True)]
-    return agreed([lo + (n - k) / OPEN_FPS for n, k in lasts if k is not None], len(pairs))
+    """Last second at which the picture is still the same in every episode, from the end of the shared sound on, or None.
+    The titles can go on long after the sound differs (a song with other words in every episode), so it reads on while they do."""
+    lo, hi, found = max(0.0, at - 10), at + 8, None
+    while hi - at <= LONGEST:
+        lasts = [last_equal(same, OPEN_FPS) for same in equal_frames(path, pairs, lo, hi - lo, OPEN_FPS, soft=True)]
+        now = agreed([lo + k / OPEN_FPS for k in lasts if k is not None], len(pairs))
+        if now is None:
+            break
+        found = now
+        if found < hi - 1.5:
+            break
+        lo, hi = hi - 5, hi + 30
+    return found
+
+
+def same_opening(path, start, end, pairs):
+    """Does the shared sound come with the same picture? Music that returns under a different scene in every episode is story."""
+    half = min(end - start, 40.0) / 2
+    middle = (start + end) / 2
+    shares = [float(same.mean()) for same in equal_frames(path, pairs, middle - half, 2 * half, soft=True)]
+    return bool(shares) and sum(v >= 0.25 for v in shares) >= min(2, len(shares))
 
 
 def shared_start(path, dur, me, near, guess):
