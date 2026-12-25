@@ -85,8 +85,7 @@ public class SkipMarkProvider(ILibraryManager library, ILogger<SkipMarkProvider>
         // StringContent (not PostAsJsonAsync) so the request carries a Content-Length instead of being chunked.
         using var body = new StringContent(
             JsonSerializer.Serialize(new { path = item.Path }), Encoding.UTF8, "application/json");
-        using var reply = await Http.PostAsync(
-            o.EngineUrl.TrimEnd('/') + "/analyze", body, cancellationToken).ConfigureAwait(false);
+        using var reply = await Send(o.EngineUrl.TrimEnd('/'), body, cancellationToken).ConfigureAwait(false);
         if (!reply.IsSuccessStatusCode)
         {
             // Throwing (not returning an empty list) keeps "engine failed" distinct from "nothing found".
@@ -96,18 +95,30 @@ public class SkipMarkProvider(ILibraryManager library, ILogger<SkipMarkProvider>
 
         var found = await reply.Content.ReadFromJsonAsync<Result>(cancellationToken).ConfigureAwait(false);
         var list = new List<MediaSegmentDto>();
-        if (o.Intros && item is Episode && found?.Intro is { } intro)
+        if (o.Intros && item is Episode && found?.Intro is { } intro && intro.Start >= 0 && intro.End > intro.Start)
         {
             list.Add(Make(item.Id, MediaSegmentType.Intro, intro));
         }
 
-        if (o.Credits && found?.Credits is { } credits)
+        if (o.Credits && found?.Credits is { } credits && credits.End > credits.Start)
         {
             list.Add(Make(item.Id, MediaSegmentType.Outro, credits));
         }
 
         log.LogInformation("SkipMark: {Path} intro={Intro} credits={Credits}", item.Path, found?.Intro, found?.Credits);
         return list;
+    }
+
+    private static async Task<HttpResponseMessage> Send(string url, HttpContent body, CancellationToken cancel)
+    {
+        try
+        {
+            return await Http.PostAsync(url + "/analyze", body, cancel).ConfigureAwait(false);
+        }
+        catch (HttpRequestException e)
+        {
+            throw new HttpRequestException($"The SkipMark engine does not answer at {url}. Start SkipMark on that computer, then run the scan again.", e);
+        }
     }
 
     private static MediaSegmentDto Make(Guid item, MediaSegmentType type, Segment s) => new()

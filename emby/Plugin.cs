@@ -85,6 +85,13 @@ namespace SkipMark.Emby
         public Segment credits { get; set; }
     }
 
+    public class Health
+    {
+        public bool ok { get; set; }
+        public bool blocked { get; set; }
+        public string problem { get; set; }
+    }
+
     public class Request
     {
         public string path { get; set; }
@@ -128,10 +135,7 @@ namespace SkipMark.Emby
         {
             var o = Plugin.Instance.Current;
             var url = (o.EngineUrl ?? "").TrimEnd('/');
-            using (var health = await Http.GetAsync(url + "/health", cancel).ConfigureAwait(false))
-            {
-                health.EnsureSuccessStatusCode();   // engine is off: fail the task visibly, touch nothing
-            }
+            await CheckEngine(url, cancel).ConfigureAwait(false);   // not usable: fail the task visibly, touch nothing
 
             var items = library.GetItemList(new InternalItemsQuery
             {
@@ -143,7 +147,7 @@ namespace SkipMark.Emby
                               StringComparison.OrdinalIgnoreCase))
               .ToList();
 
-            int written = 0, failed = 0, unreachable = 0;
+            int written = 0, failed = 0, unreachable = 0, answered = 0;
             for (var n = 0; n < items.Count; n++)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -162,6 +166,7 @@ namespace SkipMark.Emby
 
                     var found = await Ask(url, item.Path, cancel).ConfigureAwait(false);
                     unreachable = 0;
+                    answered++;
                     if (Apply(item, wantIntro ? found.intro : null, wantCredits ? found.credits : null, o.WriteMarkers)) written++;
                 }
                 catch (OperationCanceledException) when (cancel.IsCancellationRequested)
@@ -177,13 +182,39 @@ namespace SkipMark.Emby
                 catch (Exception e)
                 {
                     failed++;
+                    unreachable = 0;
                     log.Error("SkipMark: {0}: {1}", item.Path, e.Message);
+                    // Nothing works, for example because the engine cannot see the media folders: say so instead of failing thousands of files.
+                    if (answered == 0 && failed >= 20)
+                        throw new InvalidOperationException("SkipMark: the first " + failed + " files all failed. Last reason: " + e.Message);
                 }
             }
 
             progress.Report(100);
             log.Info("SkipMark: finished. items={0} {1}={2} failed={3}", items.Count,
                 o.WriteMarkers ? "written" : "would-write", written, failed);
+        }
+
+        private async Task CheckEngine(string url, CancellationToken cancel)
+        {
+            Health health = null;
+            try
+            {
+                using (var r = await Http.GetAsync(url + "/health", cancel).ConfigureAwait(false))
+                {
+                    if (r.IsSuccessStatusCode)
+                        health = json.DeserializeFromString<Health>(await r.Content.ReadAsStringAsync().ConfigureAwait(false));
+                }
+            }
+            catch (Exception e) when (!cancel.IsCancellationRequested)
+            {
+                log.Error("SkipMark: {0}: {1}", url, e.Message);
+            }
+
+            if (health == null || !health.ok)
+                throw new InvalidOperationException("The SkipMark engine does not answer at " + url + ". Start SkipMark on that computer, then run this task again.");
+            if (health.blocked)
+                throw new InvalidOperationException("SkipMark engine: " + health.problem);
         }
 
         private async Task<Result> Ask(string url, string path, CancellationToken cancel)
@@ -199,6 +230,11 @@ namespace SkipMark.Emby
 
         private bool Apply(BaseItem item, Segment intro, Segment credits, bool write)
         {
+            // Never write a marker that lies outside the video, for example when the file was replaced after the last library scan.
+            var length = (item.RunTimeTicks ?? 0) / 1e7;
+            if (intro != null && !(intro.start >= 0 && intro.end > intro.start && intro.end < length)) intro = null;
+            if (credits != null && !(credits.start > length / 2 && credits.start < length)) credits = null;
+
             var wanted = new List<ChapterInfo>();
             if (intro != null)
             {

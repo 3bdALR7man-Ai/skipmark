@@ -8,6 +8,7 @@ Usage: python emby_e2e.py <demo folder from make_demo.py>   (engine running with
 """
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -23,6 +24,26 @@ MEDIA = os.path.abspath(sys.argv[1]).replace("\\", "/")
 truth = json.load(open(os.path.join(MEDIA, "truth.json"), encoding="utf-8"))
 AUTH = 'Emby Client="skipmark-test", Device="test", DeviceId="skipmark-test", Version="1"'
 token = None
+bad = []
+
+
+def check(what, ok):
+    print("ok    " if ok else "FAILED", what, flush=True)
+    if not ok:
+        bad.append(what)
+
+
+def on_time(found):
+    """Every marker within one second of the time the invented season was made with."""
+    right = True
+    for t in truth:
+        n = str(int(re.search(r"E(\d+)", t["file"])[1]))
+        got = {k: s for k, s in next(v for key, v in found.items() if key.endswith("/" + n)) if k != "Chapter"}
+        for name, want in (("IntroStart", t["intro"][0]), ("IntroEnd", t["intro"][1]), ("CreditsStart", t["credits"])):
+            if name not in got or abs(got[name] - want) > 1:
+                right = False
+                print("    episode", n, name, "is", got.get(name), "should be", want)
+    return right
 
 
 def docker(*a):
@@ -117,19 +138,22 @@ wait(lambda: len(markers()) >= len(truth), 300, "library scan")
 wait(lambda: all(t["State"] == "Idle" for t in api("GET", "/ScheduledTasks")), 300, "tasks idle")
 
 options(EngineUrl="http://host.docker.internal:9")
-print("1 engine off :", run())
+status, why = run()
+check(f"1 engine off fails and says why: {why}", status == "Failed" and "does not answer" in why)
 options()
 start = markers()
-print("2 dry run    :", run(), "unchanged:", markers() == start)
+check("2 dry run writes nothing", run()[0] == "Completed" and markers() == start)
 options(WriteMarkers=True)
-print("3 write      :", run())
+check("3 write run completes", run()[0] == "Completed")
 wrote = markers()
 for k, v in sorted(wrote.items()):
     print("   ", k, [m for m in v if m[0] != "Chapter"], "chapters kept:",
           [m for m in v if m[0] == "Chapter"] == [m for m in start[k] if m[0] == "Chapter"])
-print("4 run again  :", run(), "unchanged:", markers() == wrote)
+check("3 every marker within one second", on_time(wrote))
+check("3 chapters kept", all([m for m in v if m[0] == "Chapter"] == [m for m in start[k] if m[0] == "Chapter"] for k, v in wrote.items()))
+check("4 second run changes nothing", run()[0] == "Completed" and markers() == wrote)
 options(WriteMarkers=True, ReplaceExisting=True)
-print("5 replace    :", run(), "unchanged:", markers() == wrote)
+check("5 replace leaves right markers alone", run()[0] == "Completed" and markers() == wrote)
 
 # 6: put one credits marker at 0:00, as found in real libraries, and let a normal run repair it
 docker("stop", NAME)
@@ -151,7 +175,8 @@ wait(lambda: api("GET", "/System/Info/Public").get("Version"), 180, "start after
 options(WriteMarkers=True)
 broken = markers()
 print("  credits at 0:00 before:", sum(m == ("CreditsStart", 0.0) for v in broken.values() for m in v))
-print("  repair     :", run(), "back to the right times:", {k: sorted(v) for k, v in markers().items()} == {k: sorted(v) for k, v in wrote.items()})
+check("6 marker at 0:00 is repaired", run()[0] == "Completed" and {k: sorted(v) for k, v in markers().items()} == {k: sorted(v) for k, v in wrote.items()})
 print("backup lines :", docker("exec", NAME, "sh", "-c", "wc -l < /config/plugins/configurations/SkipMark/replaced-markers.tsv").stdout.strip())
 log = docker("exec", NAME, "sh", "-c", "grep -h SkipMark /config/logs/embyserver*.txt | grep -iE 'finished|error' | tail -8")
 print(log.stdout[-1500:])
+sys.exit(1 if bad else 0)

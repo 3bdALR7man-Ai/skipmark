@@ -57,6 +57,22 @@ def net():
     return NET
 
 
+def scores(blob):
+    """Text score per cell. When the graphics card stops answering (driver reset, sleep), the processor takes over."""
+    global NET, DEVICE
+    n = net()
+    try:
+        n.setInput(blob)
+        return n.forward(LAYER)[0, 0]
+    except cv2.error as exc:
+        if DEVICE == "CPU":
+            raise
+        print(f"{DEVICE} stopped answering, going on with the processor: {str(exc)[:200]}", file=sys.stderr, flush=True)
+        NET, DEVICE = cv2.dnn.readNet(MODEL), "CPU"
+        NET.setInput(blob)
+        return NET.forward(LAYER)[0, 0]
+
+
 def measure(jpg):
     """Return (entropy, histogram_peak_ratio, text_cells, text_x, text_y) for one frame."""
     img = cv2.imdecode(np.fromfile(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -68,9 +84,7 @@ def measure(jpg):
         ent.append(float(-(p * np.log(p)).sum() / np.log(256)))
         k = int(h.argmax())
         peak.append(float(1.0 - h[max(k - 3, 0):min(k + 3, 255)].sum() / total))
-    n = net()
-    n.setInput(cv2.dnn.blobFromImage(img, 1.0, (320, 320), (100, 40, 0), True, False))
-    score = n.forward(LAYER)[0, 0]
+    score = scores(cv2.dnn.blobFromImage(img, 1.0, (320, 320), (100, 40, 0), True, False))
     ys, xs = np.nonzero(score >= 0.999)
     cnt = int(len(xs))
     tx = float(xs.mean() / 80.0) if cnt else 0.0
@@ -211,7 +225,7 @@ def detect(path, dur=None):
             off_ms = int(np.float32(dur_ms) * np.float32(fraction))  # float32 math, ms kept for the result
             files = extract(path, off_ms // 1000, tmp)  # whole seconds for -ss
             if not files:
-                raise RuntimeError("no frames extracted")
+                raise RuntimeError("the end of the video cannot be read, the file may be incomplete")
             frames = []
             for k, f in enumerate(files):
                 ent, peak, cnt, x, y = measure(f)

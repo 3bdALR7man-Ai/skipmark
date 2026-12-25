@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 import media
-from plex_credits import detect, net
+from plex_credits import detect, scores
 from refine import snap
 from shared import shared_start
 
@@ -41,9 +41,7 @@ def entropy(img):
 
 def text_map(img):
     """Boolean map of where the picture holds text, subtitles excluded."""
-    n = net()
-    n.setInput(cv2.dnn.blobFromImage(img, 1.0, (W, 352), (123.68, 116.78, 103.94), True, False))
-    m = n.forward("feature_fusion/Conv_7/Sigmoid")[0, 0] >= 0.9
+    m = scores(cv2.dnn.blobFromImage(img, 1.0, (W, 352), (123.68, 116.78, 103.94), True, False)) >= 0.9
     m[PICTURE:] = False
     return m
 

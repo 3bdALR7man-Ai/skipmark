@@ -1,4 +1,4 @@
-"""Where the closing sequence begins, from the picture it shares with the neighbour episodes.
+"""Where the opening and the closing sequence begin, from the picture they share with the neighbour episodes.
 
 The closing sequence shows the same pictures in every episode of a season; the story never does. Two episodes are lined up by the
 end music they share, and the first moment from which their pictures stay equal is the end of the story. This tells a real closing
@@ -17,11 +17,17 @@ LEAD = 15                        # seconds looked at before the shared music sta
 LONGEST = 240                    # seconds of picture read at most
 FLAT = 4.0                       # grey spread below which a frame is plain (black)
 PARTNERS = 3
+OPEN_FPS = 10                    # openings are cut faster than closing titles, so they are read more often
 
 
-def grab(path, start, length):
-    fs = list(media.frames(path, start, length, FPS, W, H, gray=True))
+def grab(path, start, length, fps=FPS):
+    fs = list(media.frames(path, start, length, fps, W, H, gray=True))
     return np.stack(fs) if fs else np.zeros((0, H, W), np.uint8)
+
+
+def soften(a):
+    """Half the size: thin moving shapes that are a fraction of a frame apart in two episodes still count as the same picture."""
+    return a.reshape(len(a), a.shape[1] // 2, 2, a.shape[2] // 2, 2).mean(axis=(2, 4))
 
 
 def alike(a, b):
@@ -33,14 +39,14 @@ def alike(a, b):
     return near & np.where((sa < FLAT) & (sb < FLAT), True, corr >= 0.85)
 
 
-def first_equal(same):
+def first_equal(same, fps=FPS):
     """Index where the first equal stretch of at least HOLD seconds begins, or None. A stretch open at index 0 has no known start."""
     hit = np.nonzero(same)[0]
     if not len(hit):
         return None
-    for part in np.split(hit, np.nonzero(np.diff(hit) > GAP)[0] + 1):
+    for part in np.split(hit, np.nonzero(np.diff(hit) > GAP * fps // FPS)[0] + 1):
         length = part[-1] - part[0] + 1
-        if length >= HOLD * FPS and len(part) >= 0.8 * length:
+        if length >= HOLD * fps and len(part) >= 0.8 * length:
             return int(part[0]) if part[0] > 0 else None
     return None
 
@@ -73,6 +79,58 @@ def line_up(me, near, guess):
     return out
 
 
+def equal_frames(path, pairs, lo, length, fps=FPS, soft=False):
+    """For each (file, shift): which frames from `lo` on show the same picture in both episodes."""
+    play = PLAY * fps // FPS
+    ready = soften if soft else np.asarray
+    mine = ready(grab(path, lo, length, fps))
+    out = []
+    for f, shift in pairs:
+        if lo + shift - PLAY / FPS < 0:
+            continue
+        other = ready(grab(f, lo + shift - PLAY / FPS, length + 2 * PLAY / FPS, fps))
+        n = min(len(mine), len(other) - 2 * play)
+        if n >= HOLD * fps:
+            out.append(np.any([alike(mine[:n], other[p:p + n]) for p in range(2 * play + 1)], axis=0))
+    return out
+
+
+def opening_pairs(a, near, at):
+    """[(file, shift)] for the neighbours that share the sound around second `at`. near: (file, fingerprint)."""
+    out = []
+    for f, b in near:
+        fit = [(e - s, s2 - s) for (s, e), (s2, _) in zip(*compare(a, b)) if s * STEP - 4 <= at <= e * STEP + 4]
+        if fit:
+            out.append((f, max(fit)[1] * STEP))
+        if len(out) == PARTNERS:
+            break
+    return out
+
+
+def agreed(votes, asked):
+    """The common answer, or None when fewer than half of the neighbours have one or they do not agree."""
+    if not votes or 2 * len(votes) < asked:
+        return None
+    at = float(np.median(votes))
+    return at if sum(abs(v - at) <= 1.0 for v in votes) >= min(2, len(votes)) else None
+
+
+def opening_start(path, at, pairs):
+    """First second from which the picture is the same in every episode, near the start of the shared sound, or None.
+    The sound alone can begin a little inside the story (a hum, a last note) or a little after the first title."""
+    lo = max(0.0, at - 8)
+    firsts = [first_equal(same, OPEN_FPS) for same in equal_frames(path, pairs, lo, at + 10 - lo, OPEN_FPS, soft=True)]
+    found = agreed([lo + k / OPEN_FPS for k in firsts if k is not None], len(pairs))
+    return found if found is not None and found <= at + 4.5 else None
+
+
+def opening_last(path, at, pairs):
+    """Last second at which the picture is still the same in every episode, near the end of the shared sound, or None."""
+    lo = max(0.0, at - 10)
+    lasts = [(len(same), first_equal(same[::-1], OPEN_FPS)) for same in equal_frames(path, pairs, lo, at + 8 - lo, OPEN_FPS, soft=True)]
+    return agreed([lo + (n - k) / OPEN_FPS for n, k in lasts if k is not None], len(pairs))
+
+
 def shared_start(path, dur, me, near, guess):
     """(start in seconds, [(file, shift)]) or None when fewer than two neighbours agree."""
     pairs = line_up(me, near, guess)
@@ -81,18 +139,8 @@ def shared_start(path, dur, me, near, guess):
     music = float(np.median([m for _, _, m in pairs]))
     hi = min(dur, max(guess + 10, music + 45))
     lo = max(0.0, music - LEAD, hi - LONGEST)
-    mine = grab(path, lo, hi - lo)
-    votes = []
-    for f, shift, _ in pairs:
-        if lo + shift - PLAY / FPS < 0:
-            continue
-        other = grab(f, lo + shift - PLAY / FPS, hi - lo + 2 * PLAY / FPS)
-        n = min(len(mine), len(other) - 2 * PLAY)
-        if n < HOLD * FPS:
-            continue
-        k = first_equal(np.any([alike(mine[:n], other[p:p + n]) for p in range(2 * PLAY + 1)], axis=0))
-        if k is not None:
-            votes.append(lo + k / FPS)
+    firsts = [first_equal(same) for same in equal_frames(path, [(f, shift) for f, shift, _ in pairs], lo, hi - lo)]
+    votes = [lo + k / FPS for k in firsts if k is not None]
     if len(votes) < 2:
         return None
     at = float(np.median(votes))

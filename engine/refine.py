@@ -27,6 +27,48 @@ def events(f):
     return cuts, [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2]) if b - a >= 3]
 
 
+def opening_edge(path, t, kind, duration, exact=False):
+    """Edge of the opening. t: where the sound shared with the other episodes starts or ends. Return (time, reason).
+
+    A black gap that touches the shared sound belongs to the opening, so the marker sits where the story stops (or comes back).
+    Without one it is the nearest hard cut. The search is short on the story side: a marker inside the story is the worse mistake.
+    exact: t comes from the shared picture and is already right to a fraction of a second."""
+    plain = "picture" if exact else "audio"
+    if kind == "start" and t < 2.7:
+        return 0.0, "file start"
+    before, after = (7.0, 3.0) if kind == "start" else (3.0, 9.0)
+    lo = max(0.0, t - before)
+    f = frames(path, lo, min(duration, t + after) - lo)
+    if len(f) < FPS:
+        return t, plain
+    cuts, blacks = events(f)
+    ref = (t - lo) * FPS
+    reach = (-0.7, 0.7) if exact else (-3.0, 2.5) if kind == "start" else (-2.5, 4.5)
+    level = np.percentile(f.reshape(len(f), -1), 98, axis=1)
+    near = []
+    for a, b in blacks:
+        # A dark scene is not black: keep only the part around the darkest frame, on the side of the story.
+        low = a + int(level[a:b].argmin())
+        if kind == "end":
+            b = next((i for i in range(low, b) if level[i] > level[low] + 5), b)
+        else:
+            a = next((i + 1 for i in range(low, a - 1, -1) if level[i] > level[low] + 5), a)
+        if a <= ref <= b:
+            off = 0.0
+        elif kind == "start" or ref > b:       # end: the music may still fade out while the story is back
+            off = (b - ref) / FPS
+        else:
+            off = (a - ref) / FPS
+        other = a if kind == "start" else b
+        if reach[0] <= off <= reach[1] and (0 < other < len(f) or (kind == "start" and lo == 0)):
+            near.append((abs(off), other))
+    if near:
+        return lo + min(near)[1] / FPS, "black"
+    first, last = (-0.5, 0.5) if exact else (-2.5, 1.5) if kind == "start" else (-2.2, 2.5)
+    near = [(abs(c - ref), c) for c in cuts if first <= (c - ref) / FPS <= last]
+    return (lo + min(near)[1] / FPS, "cut") if near else (t, plain)
+
+
 def snap(path, t, kind, duration):
     """kind: 'start' or 'end'. Return (time, reason)."""
     before, after = (3.0, 4.0) if kind == "start" else (2.5, 6.0)

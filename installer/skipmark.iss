@@ -83,6 +83,12 @@ ar.NoFfmpeg=ما لقينا Emby أو Jellyfin أو ffmpeg على هالجهاز
 en.NoFfmpeg=Emby, Jellyfin and ffmpeg were not found on this computer. The engine needs ffmpeg to read video. Continue anyway?
 ar.JellyfinAdmin=لقينا Jellyfin، بس مجلد إضافاته يحتاج صلاحية مسؤول. عشان تتركب إضافته، شغّل ملف التثبيت مرة ثانية واختر التثبيت لكل المستخدمين.
 en.JellyfinAdmin=Jellyfin was found, but its plugin folder needs administrator rights. To add its plugin, run this setup again and choose to install for all users.
+ar.OtherEngine=فيه نسخة ثانية من محرك SkipMark شغّالة على هالجهاز. سكّر نافذتها أو احذف النسخة القديمة، وبعدها اضغط إعادة المحاولة.
+en.OtherEngine=Another copy of the SkipMark engine is running on this computer. Close its window or uninstall the older copy, then press Retry.
+ar.OtherEngineStop=ما تركّب شي، لأن نسخة ثانية من محرك SkipMark شغّالة. سكّرها وشغّل ملف التثبيت مرة ثانية.
+en.OtherEngineStop=Nothing was installed because another copy of the SkipMark engine is running. Close it and run this setup again.
+ar.NotAnswering=تنبيه: المحرك ما رد للحين. إذا ما فتحت صفحة الحالة بعد دقيقة، السبب مكتوب في هالملف:
+en.NotAnswering=Note: the engine has not answered yet. If the status page does not open in a minute, the reason is in this file:
 ar.Restart=باقي خطوة: أعد تشغيل Emby أو Jellyfin عشان تطلع الإضافة، وبعدها فعّلها من إعداداتها.
 en.Restart=One step left: restart Emby or Jellyfin so the plugin appears, then turn it on in its settings.
 
@@ -96,8 +102,8 @@ Name: "autostart"; Description: "{cm:AutoStart}"; GroupDescription: "{cm:StartGr
 [Files]
 Source: "{#Payload}\app\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "{tmp}\east_public.pb"; DestDir: "{app}\engine"; Flags: external skipifsourcedoesntexist ignoreversion
-Source: "{#Payload}\SkipMark.Emby.dll"; DestDir: "{code:EmbyData}\plugins"; Tasks: emby; Flags: ignoreversion
-Source: "{#Payload}\SkipMark.Jellyfin.dll"; DestDir: "{code:JellyfinData}\plugins\SkipMark"; Tasks: jellyfin; Flags: ignoreversion
+Source: "{#Payload}\SkipMark.Emby.dll"; DestDir: "{code:EmbyData}\plugins"; Tasks: emby; Flags: ignoreversion; BeforeInstall: StepAside
+Source: "{#Payload}\SkipMark.Jellyfin.dll"; DestDir: "{code:JellyfinData}\plugins\SkipMark"; Tasks: jellyfin; Flags: ignoreversion; BeforeInstall: StepAside
 #if FileExists(AddBackslash(SourcePath) + "art\skipmark.ico")
 Source: "art\skipmark.ico"; DestDir: "{app}"; Flags: ignoreversion
 #endif
@@ -180,6 +186,41 @@ begin
     Result := Result + ' --refine';
 end;
 
+{ A running server holds its plugin file: it cannot be overwritten or deleted, but it can be renamed. }
+procedure MoveAway(Name: String);
+begin
+  DeleteFile(Name + '.old');
+  if FileExists(Name) and not DeleteFile(Name) then
+    if not RenameFile(Name, Name + '.old') then
+      Log('still in use: ' + Name);
+end;
+
+procedure StepAside;
+begin
+  MoveAway(ExpandConstant(CurrentFileName));
+end;
+
+{ Does an engine answer on the port? Any other program there does not count. }
+function EngineAnswers: Boolean;
+var
+  Http: Variant;
+  Status: Integer;
+  Body: String;
+begin
+  Result := False;
+  try
+    Http := CreateOleObject('WinHttp.WinHttpRequest.5.1');
+    Http.SetTimeouts(1000, 1000, 3000, 3000);
+    Http.Open('GET', 'http://127.0.0.1:8765/health', False);
+    Http.Send('');
+    Status := Http.Status;
+    Body := Http.ResponseText;
+    Result := (Status = 200) and (Pos('"ok": true', Body) > 0);
+  except
+    Log('no engine on the port: ' + GetExceptionMessage);
+  end;
+end;
+
 { /NOSTART=1 installs without starting the engine (used by the automatic test). }
 function ShouldStart: Boolean;
 begin
@@ -222,6 +263,13 @@ begin
   if FileExists(ExpandConstant('{app}\python\python.exe')) then
     Exec(ExpandConstant('{app}\python\python.exe'), ExpandConstant('"{app}\engine\server.py" --stop'), '',
       SW_HIDE, ewWaitUntilTerminated, Code);
+  { whatever still answers was started from another folder and would keep the port, so the new engine could not start }
+  while ShouldStart and EngineAnswers do
+    if SuppressibleMsgBox(CustomMessage('OtherEngine'), mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+    begin
+      Result := CustomMessage('OtherEngineStop');
+      Exit;
+    end;
   if ModelReady then
     Exit;
   { the public server is sometimes busy (503): try a few times before giving up }
@@ -252,10 +300,38 @@ begin
     Result := CustomMessage('ModelFailed');
 end;
 
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Tasks: String;
+begin
+  if CurUninstallStep <> usUninstall then
+    Exit;
+  { only plugins this setup put there }
+  if not RegQueryStringValue(HKA, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1E3B0C-52B7-4C0E-9C39-7A4B1D0E8F25}_is1',
+    'Inno Setup: Selected Tasks', Tasks) then
+    Exit;
+  Tasks := ',' + Tasks + ',';
+  if Pos(',emby,', Tasks) > 0 then
+    MoveAway(EmbyData('') + '\plugins\SkipMark.Emby.dll');
+  if Pos(',jellyfin,', Tasks) > 0 then
+    MoveAway(JellyfinData('') + '\plugins\SkipMark\SkipMark.Jellyfin.dll');
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
+var
+  Waited: Integer;
 begin
   if CurPageID <> wpFinished then
     Exit;
+  Waited := 0;
+  while ShouldStart and (Waited < 20) and not EngineAnswers do
+  begin
+    Sleep(1000);
+    Waited := Waited + 1;
+  end;
+  if Waited >= 20 then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + CustomMessage('NotAnswering') + #13#10 +
+      ExpandConstant('{localappdata}\skipmark\engine.log');
   if WizardIsTaskSelected('emby') or WizardIsTaskSelected('jellyfin') then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + CustomMessage('Restart');
   if HasJellyfin and not CanAddJellyfin then

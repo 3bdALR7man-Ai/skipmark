@@ -10,7 +10,9 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
 import credits  # noqa: E402
+import intro  # noqa: E402
 import plex_credits  # noqa: E402
+import refine  # noqa: E402
 import server  # noqa: E402
 import shared  # noqa: E402
 import skipmark  # noqa: E402
@@ -122,6 +124,15 @@ class PlexStyle(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SKIPMARK_DEVICE": "cpu"}):
             self.assertIsNone(plex_credits._on_gpu())
 
+    def test_processor_takes_over_when_the_card_stops(self):
+        card, cpu = mock.Mock(), mock.Mock()
+        card.forward.side_effect = plex_credits.cv2.error("device lost")
+        cpu.forward.return_value = np.ones((1, 1, 2, 2))
+        with mock.patch.multiple(plex_credits, NET=card, DEVICE="some card"), mock.patch.object(plex_credits.cv2.dnn, "readNet", return_value=cpu), \
+                mock.patch.object(plex_credits.sys, "stderr"):
+            self.assertEqual(plex_credits.scores(None).shape, (2, 2))
+            self.assertEqual(plex_credits.DEVICE, "CPU")
+
     def test_both_modes_have_their_own_saved_result(self):
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "x.mkv")
@@ -155,12 +166,106 @@ class SharedPicture(unittest.TestCase):
         clip[15:] = 120                         # black, then five frames of picture: not a gap that leads into the credits
         self.assertEqual(shared.black_before(clip), 0)
 
+    def test_opening_starts_where_the_pictures_become_equal(self):
+        story, titles = np.zeros(80, bool), np.ones(100, bool)
+        with mock.patch.object(shared, "equal_frames", return_value=[np.concatenate([story, titles])] * 2):
+            self.assertEqual(shared.opening_start("x.mkv", 100.0, [("a", 0), ("b", 0)]), 100.0)
+            self.assertIsNone(shared.opening_start("x.mkv", 95.0, [("a", 0)] * 5))      # two of five neighbours are not enough
+        with mock.patch.object(shared, "equal_frames", return_value=[np.concatenate([titles, story])] * 2):
+            self.assertEqual(shared.opening_last("x.mkv", 100.0, [("a", 0), ("b", 0)]), 100.0)
+
+    def test_thin_shapes_slightly_apart_are_the_same_opening(self):
+        a = np.zeros((4, shared.H, shared.W), np.uint8)
+        for k in range(0, shared.W, 8):
+            a[:, :, k:k + 3] = 200
+        b = np.roll(a, 1, axis=2)
+        self.assertFalse(shared.alike(a, b).any())
+        self.assertGreater(np.corrcoef(shared.soften(a)[0].ravel(), shared.soften(b)[0].ravel())[0, 1],
+                           np.corrcoef(a[0].ravel(), b[0].ravel())[0, 1])
+
+    def test_neighbours_that_disagree_give_no_answer(self):
+        self.assertIsNone(shared.agreed([10.0, 20.0], 2))
+        self.assertEqual(shared.agreed([10.0, 10.4, 30.0], 3), 10.4)
+
     def test_unknown_start_is_not_an_answer(self):
         self.assertIsNone(shared.first_equal(np.ones(100, bool)))
         self.assertIsNone(shared.first_equal(np.zeros(100, bool)))
 
 
+class Opening(unittest.TestCase):
+    def test_a_chance_likeness_before_the_opening_is_not_part_of_it(self):
+        rnd = np.random.default_rng(5)
+        a, b = (rnd.integers(0, 1 << 32, 2000, dtype=np.uint32) for _ in range(2))
+        b[700:1000] = a[500:800]
+        b[685:688] = a[485:488]                 # two seconds earlier, inside the story
+        self.assertLess(intro.compare(a, b)[0][0][0], 490)      # the loose comparison still swallows it
+        self.assertEqual(intro.exact_runs(a, b), [(500, 800)])
+
+    def edge(self, kind, *parts):
+        """parts: (frames, brightness). The shared sound starts or ends at second 100."""
+        clip = np.concatenate([np.full((n, refine.H, refine.W), v, np.int16) for n, v in parts])
+        with mock.patch.object(refine, "frames", return_value=clip):
+            return refine.opening_edge("x.mkv", 100.0, kind, 2600.0)
+
+    def test_black_gap_belongs_to_the_opening(self):
+        self.assertEqual(self.edge("start", (48, 120), (36, 0), (36, 60)), (97.0, "black"))
+        self.assertEqual(self.edge("end", (36, 60), (36, 0), (72, 120)), (103.0, "black"))
+
+    def test_dark_scene_next_to_the_opening_is_story(self):
+        self.assertEqual(self.edge("start", (48, 25), (36, 3), (36, 60)), (97.0, "black"))
+        self.assertEqual(self.edge("end", (36, 60), (36, 3), (72, 25)), (103.0, "black"))
+
+    def test_cut_next_to_the_sound(self):
+        self.assertEqual(self.edge("start", (78, 120), (42, 60)), (99.5, "cut"))
+
+    def test_cut_inside_the_story_is_left_alone(self):
+        self.assertEqual(self.edge("start", (48, 120), (72, 60)), (100.0, "audio"))
+
+    def test_opening_at_the_very_start(self):
+        self.assertEqual(refine.opening_edge("x.mkv", 1.3, "start", 2600.0), (0.0, "file start"))
+
+
+class Memory(unittest.TestCase):
+    """What is remembered and what is asked again."""
+
+    def analyze(self, folder, problem):
+        video = os.path.join(folder, "x.mkv")
+        open(video, "w").close()
+        with mock.patch.multiple(skipmark, CACHE=os.path.join(folder, "cache"), duration_of=lambda p: 2600.0, neighbours=lambda p: ["n.mkv"],
+                                 head=mock.Mock(side_effect=problem), find_credits=lambda p, d: {"start": 2500.0, "end": 2600.0}):
+            got = skipmark.analyze(video)
+        return got, os.path.isdir(os.path.join(folder, "cache"))
+
+    def test_no_sound_track_is_final(self):
+        with tempfile.TemporaryDirectory() as d:
+            got, kept = self.analyze(d, intro.NoSound("no sound track"))
+            self.assertEqual((got["intro"], got["credits"]["start"], kept), (None, 2500.0, True))
+
+    def test_a_passing_failure_is_not_remembered(self):
+        with tempfile.TemporaryDirectory() as d:
+            got, kept = self.analyze(d, RuntimeError("no audio fingerprint: ffmpeg exit code 1"))
+            self.assertEqual((got["intro"], got["credits"]["start"], kept), (None, 2500.0, False))
+
+    def test_changed_neighbour_asks_for_a_new_answer(self):
+        with tempfile.TemporaryDirectory() as d:
+            me, other = os.path.join(d, "1.mkv"), os.path.join(d, "2.mkv")
+            for f in (me, other):
+                open(f, "w").close()
+            before = skipmark.cache_file(me, [other])
+            with open(other, "w") as f:
+                f.write("the download is complete now")
+            self.assertNotEqual(before, skipmark.cache_file(me, [other]))
+
+
 class EngineControl(unittest.TestCase):
+    def test_another_program_on_the_port_is_not_an_engine(self):
+        for body in ('{"status": "up"}', "[1]", "<html>"):
+            answer = mock.MagicMock()
+            answer.__enter__.return_value.read.return_value = body.encode()
+            with mock.patch.object(server.urllib.request, "urlopen", return_value=answer):
+                self.assertIsNone(server.running(1), body)
+        self.assertEqual(set(server.PROBLEMS), set(server.PROBLEMS_AR))
+
     def test_clock(self):
         self.assertEqual([server.clock(x) for x in (5, 61.9, 3725)], ["0:05", "1:01", "1:02:05"])
 

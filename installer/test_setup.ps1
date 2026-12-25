@@ -37,9 +37,44 @@ $h = $null
 foreach ($i in 1..60) { $h = Health; if ($h) { break }; Start-Sleep 1 }
 Check "startup shortcut starts the engine" ($h.ok -and $h.refine)
 
+function Run-Setup($log) {
+    $p = Start-Process $Setup -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LANG=ar",
+        "/TASKS=endfirst,emby,jellyfin,autostart", "/DIR=$app", "/LOG=$log"
+    $null = $p.Handle
+    if (-not $p.WaitForExit(300000)) { Get-Content $log -Tail 40; throw "setup did not finish in 5 minutes" }
+    $p.ExitCode
+}
+function Writable($file) { try { [IO.File]::Open($file, "Open", "Write").Close(); $true } catch { $false } }
+
+# update while the engine runs and a media server holds its plugin file
+$dll = "$jelly\plugins\SkipMark\SkipMark.Jellyfin.dll"
+$held = "$env:RUNNER_TEMP\held.txt"
+$server = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile", "-Command",
+    "`$null = [Reflection.Assembly]::LoadFile('$dll'); Set-Content '$held' 1; Start-Sleep 900"
+foreach ($i in 1..60) { if (Test-Path $held) { break }; Start-Sleep 1 }
+Check "the plugin file is held, as by a running server" (-not (Writable $dll))
+$before = (Health).pid
+Check "update over a running engine" ((Run-Setup "$env:RUNNER_TEMP\again.log") -eq 0)
+$h = $null
+foreach ($i in 1..60) { $h = Health; if ($h) { break }; Start-Sleep 1 }
+Check "the new engine answers" ($h.ok -and $h.pid -ne $before)
+Check "the held plugin file was replaced" ((Test-Path $dll) -and (Writable $dll))
+Stop-Process $server.Id
+
+# a copy started from another folder keeps the port: setup must say so and change nothing
+& "$app\python\python.exe" "$app\engine\server.py" --stop
+$other = "$env:RUNNER_TEMP\OtherCopy"
+Copy-Item $app $other -Recurse
+Start-Process "$other\python\pythonw.exe" -ArgumentList "$other\engine\server.py"
+foreach ($i in 1..60) { if (Health) { break }; Start-Sleep 1 }
+Check "setup stops when another copy runs" ((Run-Setup "$env:RUNNER_TEMP\other.log") -ne 0)
+Check "the other copy is left running" ((Health).home -like "*OtherCopy*")
+& "$other\python\python.exe" "$other\engine\server.py" --stop
+
 Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
 foreach ($i in 1..30) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }
 Check "uninstall stops the engine" (-not (Health))
 Check "uninstall removes the program" (-not (Test-Path "$app\engine"))
 Check "uninstall removes the plugins" (-not ((Test-Path "$emby\plugins\SkipMark.Emby.dll") -or (Test-Path "$jelly\plugins\SkipMark\SkipMark.Jellyfin.dll")))
+Check "uninstall leaves no old plugin file" (-not (Test-Path "$dll.old"))
 Check "uninstall removes the startup shortcut" (-not (Test-Path $startup))

@@ -17,12 +17,17 @@ import traceback
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import media
 import plex_credits
 from skipmark import VERSION, VIDEO, analyze
 
 HOME = os.path.dirname(os.path.abspath(__file__))
 HOSTS = {"127.0.0.1", "localhost", "host.docker.internal"}
 LOG_LIMIT = 1 << 20
+PROBLEMS = {"missing": "ffmpeg was not found: install it (or Emby or Jellyfin) and start the engine again",
+            "no chromaprint": "this ffmpeg was built without chromaprint: end credits work, intros cannot be found"}
+PROBLEMS_AR = {"missing": "ما لقينا ffmpeg. ركّبه وشغّل المحرك من جديد",
+               "no chromaprint": "نسخة ffmpeg هذي ما تدعم كشف المقدمات. النهايات تشتغل عادي"}
 
 PAGE = """<!doctype html>
 <html lang="ar" dir="rtl"><meta charset="utf-8"><meta http-equiv="refresh" content="10">
@@ -65,6 +70,7 @@ def clock(seconds):
 class Handler(BaseHTTPRequestHandler):
     maps = []
     refine = False
+    problem = None                            # see media.ffmpeg_problem()
     done = 0
     last = None                               # (file name, credits start or None)
 
@@ -88,6 +94,8 @@ class Handler(BaseHTTPRequestHandler):
         rows = [("كشف الكتابة على", str(plex_credits.DEVICE)),
                 ("علامة النهاية", "أول ما تخلص القصة" if self.refine else "نفس توقيت Plex"),
                 ("طلبات من وقت التشغيل", str(Handler.done))]
+        if self.problem:
+            rows.insert(0, ("مشكلة", PROBLEMS_AR[self.problem]))
         if Handler.last:
             name, start = Handler.last
             rows.append(("آخر ملف", name))
@@ -98,6 +106,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.allowed():
             if self.path == "/health":
                 self.reply(200, {"ok": True, "version": VERSION, "device": plex_credits.DEVICE, "refine": self.refine,
+                                 "problem": self.problem and PROBLEMS[self.problem], "blocked": self.problem == "missing",
                                  "pid": os.getpid(), "home": HOME})
             elif self.path == "/":
                 self.reply(200, self.status_page(), "text/html")
@@ -121,6 +130,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, {"error": "file not found", "path": path})
         except (KeyError, TypeError, AttributeError, ValueError) as exc:
             return self.reply(400, {"error": f"bad request: {exc}"})
+        if self.problem == "missing":
+            return self.reply(503, {"error": PROBLEMS["missing"]})
         try:
             found = analyze(path, bool(req.get("force")), refine=self.refine)
             Handler.done += 1
@@ -145,9 +156,10 @@ def running(port):
     """/health of the engine that already answers on this port, or None."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
-            return json.load(r)
+            answer = json.load(r)
     except (OSError, ValueError):
         return None
+    return answer if isinstance(answer, dict) and answer.get("ok") else None      # some other program may live on this port
 
 
 def stop(port):
@@ -190,12 +202,23 @@ def main():
         return stop(a.port)
     if a.log:
         log_to(a.log)
-    if running(a.port):
-        print(f"an engine already answers on port {a.port}")
-        return 0
-    Handler.maps, Handler.refine = a.map, a.refine
+    other = running(a.port)
+    if other:
+        if os.path.normcase(other.get("home") or "") == os.path.normcase(HOME):
+            print(f"this engine already runs on port {a.port}")
+            return 0
+        print(f"another copy of the engine (version {other.get('version')}, folder {other.get('home') or 'unknown'}) already runs on port "
+              f"{a.port}. Close it, then start this one again", flush=True)
+        return 1
+    Handler.maps, Handler.refine, Handler.problem = a.map, a.refine, media.ffmpeg_problem()
+    if Handler.problem:
+        print(PROBLEMS[Handler.problem], flush=True)
     plex_credits.net()                        # load the model now, so a missing one is reported at the start
-    server = Server(("127.0.0.1", a.port), Handler)
+    try:
+        server = Server(("127.0.0.1", a.port), Handler)
+    except OSError as exc:
+        print(f"port {a.port} is used by another program: {exc}", flush=True)
+        return 1
     print(f"SkipMark engine on http://127.0.0.1:{a.port}, text detection on: {plex_credits.DEVICE}", flush=True)
     server.serve_forever()
 

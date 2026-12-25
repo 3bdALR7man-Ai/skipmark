@@ -1,7 +1,9 @@
 """ffmpeg access: locate the programs, read durations, decode small frames."""
 import os
+import re
 import shutil
 import subprocess
+import threading
 
 import numpy as np
 
@@ -23,7 +25,24 @@ _beside = os.path.join(os.path.dirname(FFMPEG), "ffprobe" + (".exe" if os.name =
 FFPROBE = os.environ.get("FFPROBE") or (_beside if os.path.isfile(_beside) else shutil.which("ffprobe") or "ffprobe")
 
 
+def ffmpeg_problem():
+    """What is wrong with ffmpeg on this computer: "missing", "no chromaprint" (cannot find intros), or None."""
+    try:
+        for tool in (FFPROBE, FFMPEG):
+            r = subprocess.run([tool, "-hide_banner", "-muxers"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **QUIET)
+    except OSError:
+        return "missing"
+    return None if re.search(r"\bchromaprint\b", r.stdout) else "no chromaprint"
+
+
 def duration_of(path):
+    try:
+        return _duration(path)
+    except FileNotFoundError:
+        raise RuntimeError("ffmpeg was not found: install it (or Emby or Jellyfin) and start the engine again") from None
+
+
+def _duration(path):
     r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, **QUIET)
     try:
@@ -43,7 +62,11 @@ def frames(path, start, length, fps, width, height, gray=False):
                               "-i", path, "-map", "0:v:0", "-an", "-sn", "-vf", f"fps={fps},{fit}",
                               "-pix_fmt", "gray" if gray else "bgr24", "-f", "rawvideo", "-"],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **QUIET)
-        got = 0
+        got, stuck = 0, []
+        # a network drive that went away must not hold the engine forever
+        late = threading.Timer(300 + 10 * length, lambda p=p, stuck=stuck: (stuck.append(True), p.kill()))
+        late.daemon = True
+        late.start()
         try:
             while True:
                 raw = p.stdout.read(size)
@@ -56,5 +79,8 @@ def frames(path, start, length, fps, width, height, gray=False):
             if p.poll() is None and got == 0:
                 p.kill()
             p.wait()
+            late.cancel()
+        if stuck:
+            raise RuntimeError("reading the video took too long")
         if got:
             return

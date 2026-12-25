@@ -1,6 +1,6 @@
 """Build SkipMark-Setup.exe on Windows.
 
-Usage: python installer/build.py --version 0.3.1 --plugins <folder with both SkipMark DLLs>
+Usage: python installer/build.py --version 0.4.0 --plugins <folder with both SkipMark DLLs>
 Downloads the embeddable Python and the Inno Setup compiler once, and checks both by fingerprint.
 """
 import argparse

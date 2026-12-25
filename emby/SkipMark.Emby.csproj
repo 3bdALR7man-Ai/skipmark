@@ -4,7 +4,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>SkipMark.Emby</AssemblyName>
     <RootNamespace>SkipMark.Emby</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.4.0</Version>
     <GenerateDependencyFile>false</GenerateDependencyFile>
   </PropertyGroup>
   <ItemGroup>

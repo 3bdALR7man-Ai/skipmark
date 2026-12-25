@@ -4,6 +4,7 @@ Usage: python jf_e2e.py <demo folder from make_demo.py>   (engine running with -
 """
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -16,7 +17,9 @@ ROOT = os.path.dirname(HERE)
 NAME, BASE = "skipmark-jf-test", "http://127.0.0.1:8098"
 MEDIA = os.path.abspath(sys.argv[1]).replace("\\", "/")
 AUTH = 'MediaBrowser Client="skipmark-test", Device="test", DeviceId="skipmark-test", Version="1"'
+truth = {int(re.search(r"E(\d+)", t["file"])[1]): t for t in json.load(open(os.path.join(MEDIA, "truth.json"), encoding="utf-8"))}
 token = None
+bad = 0
 
 
 def docker(*a):
@@ -98,5 +101,13 @@ print("result", api("GET", f"/ScheduledTasks/{task['Id']}").get("LastExecutionRe
 for e in sorted(eps, key=lambda e: e.get("IndexNumber") or 0):
     seg = api("GET", f"/MediaSegments/{e['Id']}")["Items"]
     print(f"E{e.get('IndexNumber')} dur={e['RunTimeTicks'] / 1e7:.0f}", [(s["Type"], round(s["StartTicks"] / 1e7, 1), round(s["EndTicks"] / 1e7, 1)) for s in seg])
+    want, got = truth[e["IndexNumber"]], {s["Type"]: s for s in seg}
+    for name, kind, side, right in (("intro start", "Intro", "StartTicks", want["intro"][0]), ("intro end", "Intro", "EndTicks", want["intro"][1]),
+                                    ("credits start", "Outro", "StartTicks", want["credits"])):
+        if kind not in got or abs(got[kind][side] / 1e7 - right) > 1:
+            bad += 1
+            print("FAILED", name, "should be", right)
 log = docker("logs", NAME)
 print("\n".join([ln[:260] for ln in (log.stdout + log.stderr).splitlines() if "skipmark" in ln.lower() or "[ERR]" in ln][-15:]))
+print("FAILED" if bad else "ok     every segment within one second")
+sys.exit(1 if bad else 0)

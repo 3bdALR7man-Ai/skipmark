@@ -17,11 +17,12 @@ import numpy as np
 
 import plex_credits
 from credits import find_credits, refined_credits
-from intro import CACHE, STEP, compare, consensus, fingerprint
+from intro import CACHE, LAG, STEP, NoSound, compare, consensus, exact_runs, fingerprint
 from media import duration_of
-from refine import snap
+from refine import opening_edge
+from shared import opening_last, opening_pairs, opening_start
 
-VERSION = 7                   # part of the cache key: raise it when results can change
+VERSION = 9                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -118,17 +119,28 @@ def tail_runs(a, others):
 
 
 def find_intro(path, dur, a, others):
+    """others: (file, fingerprint) of the neighbours."""
     if len(others) < 2:
         return None
-    got = consensus([compare(a, b)[0] for b in others], len(a))
+    got = consensus([exact_runs(a, b) for _, b in others], len(a))
     if not got:
         return None
     s, e, support = got
     share = support / len(others)
     if support < 2 or share < 0.3:
         return None
-    t0, w0 = snap(path, s, "start", dur)
-    t1, w1 = snap(path, e, "end", dur)
+    s, e = s + LAG, e + LAG
+    t0, w0 = opening_edge(path, s, "start", dur)
+    if w0 != "file start":
+        seen = opening_start(path, s, opening_pairs(a, others, s))
+        if seen is not None:
+            t0, w0 = opening_edge(path, seen, "start", dur, exact=True)
+            w0 = "shared " + w0
+    t1, w1 = opening_edge(path, e, "end", dur)
+    seen = opening_last(path, e, opening_pairs(a, others, e))
+    if seen is not None and t1 < seen - 0.4:      # the titles are still on screen there
+        t1, w1 = opening_edge(path, seen, "end", dur, exact=True)
+        w1 = "shared " + w1
     if t1 - t0 < 12:
         return None
     return {"start": round(float(t0), 3), "end": round(float(t1), 3), "confidence": "high" if share >= 0.6 else "medium",
@@ -136,8 +148,13 @@ def find_intro(path, dur, a, others):
 
 
 def cache_file(path, near, refine=False):
-    st = os.stat(path)
-    key = "|".join([f"{VERSION}{'r' if refine else ''}", os.path.abspath(path), str(st.st_size), str(int(st.st_mtime))] + near)
+    def stamp(f):                         # a neighbour that was replaced or finished downloading asks for a new answer
+        try:
+            st = os.stat(f)
+            return f"{f}|{st.st_size}|{int(st.st_mtime)}"
+        except OSError:
+            return f
+    key = "|".join([f"{VERSION}{'r' if refine else ''}"] + [stamp(f) for f in [os.path.abspath(path)] + near])
     return os.path.join(CACHE, "result-" + hashlib.sha1(key.encode()).hexdigest() + ".json")
 
 
@@ -154,15 +171,18 @@ def analyze(path, force=False, credits=True, refine=False):
             pass
     with LOCK:
         dur = duration_of(path)
-        heads, tails, notes = [], [], []
+        heads, tails, notes, sure = [], [], [], True
         for f in near:
             try:
                 d = duration_of(f)
-                heads.append(head(f, d))
+                heads.append((f, head(f, d)))
                 if refine:
                     tails.append((f, *tail(f, d)))
+            except NoSound:
+                notes.append(f"{os.path.basename(f)}: no sound track")
             except Exception as exc:      # one broken neighbour must not stop the others
                 notes.append(f"{os.path.basename(f)}: {str(exc)[:120]}")
+                sure = sure and "ffmpeg exit code" not in str(exc)
         intro, runs, me = None, [], None
         try:
             if near:
@@ -170,19 +190,25 @@ def analyze(path, force=False, credits=True, refine=False):
                 if refine:
                     off, a = me = tail(path, dur)
                     runs = [(off + s, off + e, share) for s, e, share in tail_runs(a, [b for _, _, b in tails])]
-        except RuntimeError as exc:       # no audio track: picture only
+        except NoSound as exc:            # picture only
+            notes.append(str(exc))
+        except RuntimeError as exc:       # the sound could not be read this time: answer from the picture, ask again next time
             notes.append(str(exc)[:160])
+            sure = False
         found = None
         if credits:
             found = refined_credits(path, dur, runs, me, tails) if refine else find_credits(path, dur)
         result = {"file": path, "duration": round(dur, 3), "neighbours": len(near), "intro": intro,
                   "credits": found, "device": plex_credits.DEVICE, "notes": notes}
-        if credits:
-            os.makedirs(CACHE, exist_ok=True)
+        if credits and sure:
             tmp = store + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, store)
+            try:
+                os.makedirs(CACHE, exist_ok=True)
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(result, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, store)
+            except OSError as exc:        # full disk or locked folder: the answer is still good
+                notes.append(f"result not remembered: {exc}"[:160])
         return result
 
 
@@ -207,6 +233,8 @@ def main():
     ap.add_argument("--force", action="store_true", help="ignore cached results")
     ap.add_argument("--refine", action="store_true", help="go further than Plex: move the start to the first card, use the closing music")
     a = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):      # file names in any language, also into a pipe on Windows
+        stream.reconfigure(encoding="utf-8", errors="replace")
     files = [a.target]
     if os.path.isdir(a.target):
         files = sorted(os.path.join(d, f) for d, _, fs in os.walk(a.target) for f in fs
@@ -220,7 +248,11 @@ def main():
             print(f"FAILED {f}: {exc}", file=sys.stderr, flush=True)
             continue
         if a.edl:
-            write_edl(r)
+            try:
+                write_edl(r)
+            except OSError as exc:
+                bad += 1
+                print(f"FAILED {f}: cannot write the .edl file: {exc}", file=sys.stderr, flush=True)
         if a.json:
             print(json.dumps(r, ensure_ascii=False), flush=True)
         else:
