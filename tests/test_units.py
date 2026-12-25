@@ -191,6 +191,20 @@ class MusicAndCards(unittest.TestCase):
         got = self.answer({t: self.TEXT for t in [*range(930, 990), *range(996, 1000)]}, [], [(930.0, 1000.0)])
         self.assertEqual((got["start"], got["end"]), (930.0, 990.0))
 
+        weak = {974: (credits.FAINT, 0.9, 0.0)}                      # one weak reading inside the scene
+        got = self.answer({**{t: self.TEXT for t in [*range(930, 970), *range(980, 1000)]}, **weak}, [], [(930.0, 968.0), (980.0, 1000.0)])
+        self.assertEqual((got["start"], got["end"]), (930.0, 970.0))
+
+    def test_a_sign_before_the_credits_does_not_replace_them(self):
+        roll = {t: self.TEXT for t in range(930, 1000)}
+        for first in (918, 920):
+            got = self.answer({**roll, **{t: self.TEXT for t in range(first, 922)}}, [(930.0, 1000.0, 0.9)], [(930.0, 1000.0)])
+            self.assertEqual((got["start"], got["end"]), (930.0, 1000.0), first)
+
+    def test_one_name_and_a_long_pause(self):
+        got = self.answer({t: self.TEXT for t in [930, 931, *range(938, 1000)]}, [], [(930.0, 1000.0)])
+        self.assertEqual((got["start"], got["end"]), (938.0, 1000.0))
+
     def test_a_short_find_without_any_text(self):
         self.assertIsNone(self.answer({}, [], [(930.0, 932.0)]))
 
@@ -386,11 +400,13 @@ class SharedPicture(unittest.TestCase):
         import media
         dates = {"date": (102, 105, 110), "early date": (101, 105, 110), "date in long black": (102, 105, 127)}
 
+        begin = 84 if kind == "short opening" else 60
+
         def video(path, start, length, fps, w, h, gray=False, bars=False):
             for k in range(int(round(length * fps))):
                 t = start + k / fps + 1e-6
                 me = path == "x.mkv"
-                if 60 <= t < {"early story": 99, "short black": 99, "own shot": 96, "music over story": 96}.get(kind, 100):
+                if begin <= t < {"early story": 99, "short black": 99, "own shot": 96, "music over story": 96, "long music over story": 92, "short opening": 95}.get(kind, 100):
                     seed = int(t * 2)
                 elif (kind == "early story" and 99 <= t < 104) or (kind == "short black" and t >= 99 and not (me and 101 <= t < 102)):
                     seed = zlib.crc32(path.encode())
@@ -412,7 +428,7 @@ class SharedPicture(unittest.TestCase):
         pairs = [("a.mkv", 0.0), ("b.mkv", 0.0), ("c.mkv", 0.0)]
         with mock.patch.object(media, "frames", video), \
              mock.patch.multiple(skipmark, exact_runs=mock.Mock(return_value=[]), opening_pairs=mock.Mock(return_value=pairs),
-                                 consensus=mock.Mock(return_value=(60 - intro.LAG, 100 - intro.LAG, 3))):
+                                 consensus=mock.Mock(return_value=(begin - intro.LAG, 100 - intro.LAG, 3))):
             return skipmark.find_intro("x.mkv", 2600.0, [], [(f, None) for f, _ in pairs])
 
     def test_whole_way_a_date_only_this_episode_has_stays(self):
@@ -430,6 +446,14 @@ class SharedPicture(unittest.TestCase):
 
     def test_whole_way_a_short_black_gap_after_the_first_shot(self):
         self.assertAlmostEqual(self.whole_way("short black")["end"], 99.0, delta=0.5)
+
+    def test_whole_way_a_short_opening_with_a_last_shot_of_its_own_is_kept(self):
+        got = self.whole_way("short opening")
+        self.assertAlmostEqual(got["start"], 84.0, delta=0.5)
+        self.assertGreaterEqual(got["end"], 96.0)
+
+    def test_whole_way_music_goes_on_for_many_seconds(self):
+        self.assertAlmostEqual(self.whole_way("long music over story")["end"], 92.0, delta=0.5)
 
     def test_whole_way_music_goes_on_for_seconds(self):
         self.assertAlmostEqual(self.whole_way("music over story")["end"], 96.0, delta=0.5)

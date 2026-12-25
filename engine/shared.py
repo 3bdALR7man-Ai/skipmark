@@ -155,12 +155,15 @@ def last_equal(same, fps=FPS, near=None):
 def opening_last(path, at, pairs):
     """Last second at which the picture is still the same in every episode, from the end of the shared sound on, or None.
     The titles can go on long after the sound differs (a song with other words in every episode), so it reads on while they do."""
-    lo, hi, found = max(0.0, at - 10), at + 8, None
+    lo, hi, found, wide = max(0.0, at - 10), at + 8, None, False
     while hi - at <= LONGEST:
         near = ((at if found is None else found) - lo) * OPEN_FPS
         lasts = [last_equal(same, OPEN_FPS, near) for same in equal_frames(path, pairs, lo, hi - lo, OPEN_FPS, soft=True)]
         now = agreed([lo + k / OPEN_FPS for k in lasts if k is not None], len(pairs))
         if now is None:
+            if found is None and not wide:             # the music may have run on over the first scene: look further back
+                lo, wide = max(0.0, at - 20), True
+                continue
             break
         found = now
         if found < hi - 1.5:
@@ -169,7 +172,7 @@ def opening_last(path, at, pairs):
     if found is None:
         return None
     # Black is the same in every episode too, but it is not a title: go back to the last lettering or picture they share.
-    lo = max(0.0, at - 10)
+    lo = max(0.0, min(at, found) - 10)
     wanted = [(path, lo)] + [(f, lo + shift) for f, shift in pairs if lo + shift >= 0]
     with ThreadPoolExecutor(len(wanted)) as pool:
         mine, *others = pool.map(lambda w: lettered(*w, found - lo, FPS), wanted)

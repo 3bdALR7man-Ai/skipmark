@@ -255,11 +255,18 @@ def scene_between(tape, start, end, least=6):
     """First second of a scene between the credits: `least` seconds of picture without any text, after the first name. Or None."""
     span = range(int(start), int(end))
     first = next((t for t in span if steady(tape, t)), None)
-    run = 0
+    run = miss = 0
     for t in span if first is None else range(first, int(end)):
-        run = run + 1 if first is not None and story(tape, t) else 0
-        if run == least:
-            return float(t - least + 1)
+        if first is None or steady(tape, t):
+            run = miss = 0
+        elif story(tape, t):
+            run += 1
+            if run == least:
+                return float(t - least - miss + 1)
+        elif run:                                      # one weak reading does not end a scene
+            miss += 1
+            if miss > 1:
+                run = miss = 0
     return None
 
 
@@ -315,6 +322,13 @@ def refined_credits(path, dur, runs, me=None, near=()):
         if end - t < 3 and has_card(tape, t, t + 20):
             end = dur
         scene = scene_between(tape, t, end)
+        while scene is not None and scene - t < 3:     # a sign, or one name before a long pause: go on to the next card
+            after = next((x for x in range(int(scene), int(end)) if steady(tape, x)), None)
+            if after is None:
+                return None
+            t, why = snap(path, after, "start", dur)
+            t = max(t, scene)
+            scene = scene_between(tape, t, end)
         end = real_end(tape, t, end, dur) if scene is None else scene
         if end - t < 3:
             return None                                # a card of a moment with the story going on after it
@@ -323,4 +337,10 @@ def refined_credits(path, dur, runs, me=None, near=()):
                 "method": f"{method}+{why}", "plex_style": raw}
 
     later = follow_music(tape, card, runs) if raw is not None else card
-    return (later > card and finish(later, method + "+music", dur)) or finish(card, method, end)
+    got = (later > card and finish(later, method + "+music", dur)) or finish(card, method, end)
+    if raw is not None and card < raw - 1:
+        # The walk back can end at a sign in the story. Credits the first detector saw there itself are no sign.
+        seen = got is not None and any(a < got["end"] and b > got["start"] for a, b in base["segments"][:-1])
+        if got is None or (got["end"] <= raw + 3 and not seen):
+            got = finish(float(raw), "picture", end) or got
+    return got
