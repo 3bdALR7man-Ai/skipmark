@@ -196,7 +196,7 @@ dotnet build emby -c Release -o out/emby
 dotnet build jellyfin -c Release -o out/jellyfin
 python -m unittest discover -s tests -p "test_units.py"
 python tests/make_demo.py demo          # the invented season used in the pictures
-python installer/build.py --version 0.3.0 --plugins out/plugins   # Windows only, both DLLs in out/plugins
+python installer/build.py --version 0.3.1 --plugins out/plugins   # Windows only, both DLLs in out/plugins
 ```
 
 <div dir="rtl">

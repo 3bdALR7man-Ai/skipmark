@@ -9,7 +9,9 @@
 #ifndef Payload
   #define Payload "..\out\payload"
 #endif
-#define ModelUrl "https://raw.githubusercontent.com/oyyd/frozen_east_text_detection.pb/master/frozen_east_text_detection.pb"
+#ifndef ModelUrl
+  #define ModelUrl "https://raw.githubusercontent.com/oyyd/frozen_east_text_detection.pb/master/frozen_east_text_detection.pb"
+#endif
 #define ModelSha "9b486f3c3eee77b4c8cc91a83892c37026cca7d29b79bf3b93772ccd2db58454"
 #define Site "https://github.com/3bdALR7man-Ai/skipmark"
 
@@ -212,7 +214,8 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Code: Integer;
+  Code, Attempt: Integer;
+  Done: Boolean;
 begin
   Result := '';
   { an older copy may be running from this folder }
@@ -221,19 +224,32 @@ begin
       SW_HIDE, ewWaitUntilTerminated, Code);
   if ModelReady then
     Exit;
-  Download.Clear;
-  Download.Add('{#ModelUrl}', 'east_public.pb', '{#ModelSha}');
+  { the public server is sometimes busy (503): try a few times before giving up }
+  Done := False;
+  Attempt := 1;
   Download.Show;
   try
-    try
-      Download.Download;
-    except
-      Log('model: ' + GetExceptionMessage);
-      Result := CustomMessage('ModelFailed');
+    while not Done and (Attempt <= 5) do
+    begin
+      Download.Clear;
+      Download.Add('{#ModelUrl}', 'east_public.pb', '{#ModelSha}');
+      try
+        Download.Download;
+        Done := True;
+      except
+        Log(Format('model, attempt %d: %s', [Attempt, GetExceptionMessage]));
+        if Download.AbortedByUser then
+          Attempt := 5
+        else if Attempt < 5 then
+          Sleep(Attempt * 3000);
+      end;
+      Attempt := Attempt + 1;
     end;
   finally
     Download.Hide;
   end;
+  if not Done then
+    Result := CustomMessage('ModelFailed');
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

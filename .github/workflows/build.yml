@@ -41,7 +41,7 @@ jobs:
         with:
           name: plugins
           path: out/plugins
-      - run: python installer/build.py --version 0.3.0 --plugins out/plugins
+      - run: python installer/build.py --version 0.3.1 --plugins out/plugins
       - name: Install, use and remove it on a clean computer
         shell: pwsh
         run: ./installer/test_setup.ps1 out/SkipMark-Setup.exe
