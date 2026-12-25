@@ -11,6 +11,8 @@ refined_credits() is optional (--refine) and goes further than Plex:
 3. shared.shared_start() checks that against the neighbours: the closing sequence shows the same picture in every episode;
 4. refine.snap() puts the result on the cut or on the black gap.
 """
+from concurrent.futures import ThreadPoolExecutor
+
 import cv2
 import numpy as np
 
@@ -49,10 +51,10 @@ def text_map(img):
 def logo_mask(path, dur, samples=16):
     """Places that hold text again and again through the body of the episode: channel logos and watermarks."""
     seen = np.zeros((MAP_H, MAP_W), dtype=np.int32)
-    for q in np.linspace(0.15, 0.75, samples):
-        for f in media.frames(path, dur * q, 1.0, 1, W, H):
-            seen += text_map(f)
-            break
+    with ThreadPoolExecutor(4) as pool:                    # reading side by side, the text model one picture at a time
+        for f in pool.map(lambda q: next(iter(media.frames(path, dur * q, 1.0, 1, W, H)), None), np.linspace(0.15, 0.75, samples)):
+            if f is not None:
+                seen += text_map(f)
     return grow(seen >= max(3, samples // 5), 3)
 
 
@@ -179,15 +181,15 @@ def first_card(tape, start, reach=40, max_cuts=MAX_CUTS):
             break
         t -= 1
     # The first name fades or scrolls in: follow the faint text that touches the first card.
-    t = first - 1
-    while t >= 0 and first - t <= 3 and tape.at(t)[0] >= FAINT:
+    t = touch = first - 1
+    while t >= 0 and touch - t < 3 and tape.at(t)[0] >= FAINT:
         first = t
         t -= 1
     if tape.at(first)[1] > CARD_ENT:                   # a card on black has no background shot of its own
         first = shot_start(tape, first)
     # The plain or black gap that leads into the card belongs to the credits.
-    t = first - 1
-    while t >= 0 and first - t <= 1 and tape.at(t)[1] <= CARD_ENT:
+    t = touch = first - 1
+    while t >= 0 and touch - t < BRIDGE and tape.at(t)[1] <= (CARD_ENT if touch - t < 3 else BLACK_ENT):
         first = t
         t -= 1
     return float(first)
@@ -232,6 +234,21 @@ def closing_picture(path, dur, me, near, guess, card, logo):
     return t if abs(t - at) <= 0.6 else at
 
 
+def real_end(tape, start, end, dur):
+    """The first detector stretches credits that stop shortly before the end to the end of the file.
+    A last scene without any text there belongs to the story."""
+    if end < dur - 1:
+        return end
+    tape.at(int(dur) - 1)
+    have = [t for t in tape.data if t >= dur - 5]
+    if not have:
+        return end
+    last = t = max(have)
+    while t > start and last - t < 40 and tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT:
+        t -= 1
+    return float(t + 1) if 4 <= last - t < 40 and t > start else end
+
+
 def refined_credits(path, dur, runs, me=None, near=()):
     """runs: stretches of end audio shared with the neighbours, as (start, end, share).
     me: (offset, fingerprint) of this file's end audio. near: (file, offset, fingerprint) of each neighbour."""
@@ -258,12 +275,15 @@ def refined_credits(path, dur, runs, me=None, near=()):
         if later > card:
             card, method = later, method + "+music"
     shared = closing_picture(path, dur, me, near, raw if raw is not None else start, card, logo) if me and len(near) >= 2 else None
+    if raw is None and shared is None and not any(steady(tape, t) or tape.at(t)[1] <= CARD_ENT for t in range(int(start), int(min(dur, start + 90)))):
+        return None                                    # the same music and nothing else: it may play under a scene
     if shared is None:
         t, why = snap(path, card, "start", dur)
     else:
         t, why = shared, "shared picture"
     if end - t < 3:
         end = dur
+    end = real_end(tape, t, end, dur)
     agree = any(abs(r[0] - t) <= 20 or r[0] <= t <= r[1] for r in runs)
     return {"start": round(float(t), 3), "end": round(float(end), 3), "confidence": "high" if agree and raw is not None else "medium",
             "method": f"{method}+{why}", "plex_style": raw}

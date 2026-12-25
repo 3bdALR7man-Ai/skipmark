@@ -73,6 +73,10 @@ if os.environ.get("SKIPMARK_DEMO_VIEWER"):      # screenshots only: a user witho
     v = api("POST", "/Users/New", {"Name": "viewer", "Password": ""})
     api("POST", f"/Users/{v['Id']}/Policy", {**v["Policy"], "IsAdministrator": True, "IsHidden": False})
 print("plugins", [(p["Name"], p["Version"], p["Status"]) for p in api("GET", "/Plugins") if p["Name"] == "SkipMark"])
+status = api("GET", "/SkipMark/Status")          # what the settings page shows about the engine
+if not status.get("Ok") or not status.get("Device"):
+    bad += 1
+print("ok     settings page sees the engine" if not bad else f"FAILED settings page sees the engine: {status}")
 wait(lambda: all(t["State"] == "Idle" for t in api("GET", "/ScheduledTasks")), 300, "startup tasks")
 api("POST", "/Library/VirtualFolders?name=Shows&collectionType=tvshows&refreshLibrary=true",
     {"LibraryOptions": {"PathInfos": [{"Path": "/media"}], "EnableInternetProviders": False}})

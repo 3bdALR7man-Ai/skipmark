@@ -3,41 +3,194 @@
 <head><title>SkipMark</title></head>
 <body>
 <div id="SkipMarkConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+  <style>
+    #SkipMarkConfigPage form { max-width: 44em; }
+    #SkipMarkConfigPage .smLead { margin: .3em 0 1.6em; opacity: .8; }
+    #SkipMarkConfigPage h2 { margin: 2em 0 .6em; font-size: 1.15em; font-weight: 600; }
+    #SkipMarkConfigPage .smRow { display: grid; grid-template-columns: 7em 1fr; gap: 0 1em; padding: .75em 0; border-top: 1px solid rgba(128, 128, 128, .3); }
+    #SkipMarkConfigPage .smRow + .smRow { border-bottom: 1px solid rgba(128, 128, 128, .3); }
+    #SkipMarkConfigPage .smRow span:first-child { opacity: .7; }
+    #SkipMarkConfigPage .smState::before { content: ""; display: inline-block; width: .65em; height: .65em; margin-inline-end: .6em; border-radius: 50%; background: #8a8a8a; }
+    #SkipMarkConfigPage .smState[data-state=good]::before { background: #4fb87c; }
+    #SkipMarkConfigPage .smState[data-state=warn]::before { background: #e8b45a; }
+    #SkipMarkConfigPage .smState[data-state=bad]::before { background: #dc5f55; }
+    #SkipMarkConfigPage .smCheck { margin: 0 0 1.1em; }
+    #SkipMarkConfigPage .fieldDescription { margin: .25em 0 0; padding: 0; font-size: .92em; opacity: .75; }
+    #SkipMarkConfigPage .smCheck .fieldDescription { margin: 0; padding-inline-start: 35px; }
+    /* Jellyfin draws the box on the left in every language */
+    #SkipMarkConfigPage form[dir=rtl] .emby-checkbox-label { padding: 0 2.4em 0 0; }
+    #SkipMarkConfigPage form[dir=rtl] .checkboxOutline { left: auto; right: 0; }
+    #SkipMarkConfigPage .smButtons { display: flex; flex-wrap: wrap; gap: .6em; margin-top: 2em; }
+    #SkipMarkConfigPage .smButtons button { margin: 0; }
+  </style>
   <div data-role="content"><div class="content-primary">
     <form id="SkipMarkForm">
-      <h1>SkipMark</h1>
-      <div class="inputContainer">
-        <label class="inputLabel" for="smUrl">Engine address</label>
-        <input id="smUrl" type="text" is="emby-input" required />
-        <div class="fieldDescription">Jellyfin in Docker: http://host.docker.internal:8765</div>
+      <h1 style="margin:0">SkipMark</h1>
+      <p class="smLead" data-t="lead"></p>
+
+      <div class="smRow"><span data-t="engine"></span><span id="smEngine" class="smState" role="status"></span></div>
+      <div class="smRow"><span data-t="scan"></span><span id="smScan" class="smState" role="status"></span></div>
+
+      <h2 data-t="find"></h2>
+      <div class="smCheck">
+        <label class="emby-checkbox-label"><input id="smIntros" type="checkbox" is="emby-checkbox" /><span data-t="intros"></span></label>
+        <div class="fieldDescription" data-t="introsHelp"></div>
       </div>
-      <label class="emby-checkbox-label"><input id="smIntros" type="checkbox" is="emby-checkbox" /><span>Mark intros</span></label>
-      <label class="emby-checkbox-label"><input id="smCredits" type="checkbox" is="emby-checkbox" /><span>Mark end credits</span></label>
-      <label class="emby-checkbox-label"><input id="smMovies" type="checkbox" is="emby-checkbox" /><span>Include movies</span></label>
-      <button type="submit" is="emby-button" class="raised button-submit block"><span>Save</span></button>
+      <div class="smCheck">
+        <label class="emby-checkbox-label"><input id="smCredits" type="checkbox" is="emby-checkbox" /><span data-t="credits"></span></label>
+        <div class="fieldDescription" data-t="creditsHelp"></div>
+      </div>
+      <div class="smCheck">
+        <label class="emby-checkbox-label"><input id="smMovies" type="checkbox" is="emby-checkbox" /><span data-t="movies"></span></label>
+        <div class="fieldDescription" data-t="moviesHelp"></div>
+      </div>
+
+      <h2 data-t="link"></h2>
+      <div class="inputContainer">
+        <label class="inputLabel" for="smUrl" data-t="url"></label>
+        <input id="smUrl" type="text" is="emby-input" dir="ltr" required />
+        <div class="fieldDescription" data-t="urlHelp"></div>
+      </div>
+
+      <div class="smButtons">
+        <button type="submit" is="emby-button" class="raised button-submit"><span data-t="save"></span></button>
+        <button type="button" id="smStart" is="emby-button" class="raised"><span data-t="start"></span></button>
+      </div>
     </form>
   </div></div>
   <script>
     (function () {
       var id = '8b1f6a52-3c0e-4b7d-8f55-6a0f0d1e9c22';
       var page = document.querySelector('#SkipMarkConfigPage');
+      var arabic = /^ar/i.test(document.documentElement.lang || navigator.language || '');
+      var words = arabic ? {
+        lead: 'يكتشف وين تبدأ المقدمة والتتر، عشان يطلع زر التخطي بوقته. كل شي يشتغل على جهازك.',
+        engine: 'المحرك', scan: 'الفحص', find: 'وش يكتشف', link: 'الاتصال',
+        intros: 'المقدمات', introsHelp: 'بداية المقدمة ونهايتها. يحتاج ثلاث حلقات من الموسم على الأقل.',
+        credits: 'التتر', creditsHelp: 'وين يبدأ تتر النهاية.',
+        movies: 'الأفلام بعد', moviesHelp: 'التتر بس، لأن الفيلم ما عنده حلقات نقارن معها.',
+        url: 'عنوان المحرك', urlHelp: 'المحرك هو برنامج SkipMark اللي يقرا الفيديو. لا تغيّر العنوان إلا إذا Jellyfin في Docker، واكتب: http://host.docker.internal:8765',
+        save: 'حفظ', start: 'احفظ وابدأ الفحص',
+        checking: 'لحظة…', running: 'جاهز على ', noAnswer: 'ما يرد. شغّل SkipMark من قائمة ابدأ، وافتح هالصفحة مرة ثانية.',
+        never: 'ما اشتغل للحين', scanning: 'شغّال الحين: ', done: 'خلص: ', failed: 'ما كمل: ', noTask: 'ما لقينا مهمة Media Segment Scan',
+        starting: 'يبدأ الحين…', badUrl: 'عنوان المحرك لازم يبدأ بـ http://', saveError: 'ما انحفظ. جرّب مرة ثانية.', startError: 'الخيارات انحفظت، بس الفحص ما بدأ. شغّله من المهام المجدولة: Media Segment Scan', error: 'ما قدرنا نقرا الحالة. حدّث الصفحة.'
+      } : {
+        lead: 'Finds where the opening and the end credits begin, so the skip button shows up on time. Everything runs on your own computer.',
+        engine: 'Engine', scan: 'Scan', find: 'What to find', link: 'Connection',
+        intros: 'Openings', introsHelp: 'Where the opening starts and ends. Needs at least three episodes of the season.',
+        credits: 'End credits', creditsHelp: 'Where the end credits begin.',
+        movies: 'Movies too', moviesHelp: 'End credits only. A movie has no opening to compare.',
+        url: 'Engine address', urlHelp: 'The engine is the SkipMark program that reads the videos. Change this only when Jellyfin runs in Docker: http://host.docker.internal:8765',
+        save: 'Save', start: 'Save and start the scan',
+        checking: 'One moment…', running: 'Ready on ', noAnswer: 'No answer. Start SkipMark from the Start menu, then open this page again.',
+        never: 'Not yet', scanning: 'Running now: ', done: 'Finished: ', failed: 'Did not finish: ', noTask: 'The task Media Segment Scan was not found',
+        starting: 'Starting…', badUrl: 'The engine address must begin with http://', saveError: 'Not saved. Please try again.', startError: 'Your choices are saved, but the scan did not start. Start it from Scheduled Tasks: Media Segment Scan', error: 'The state could not be read. Reload the page.'
+      };
+      var timer = null, open = false;
+
+      page.querySelectorAll('[data-t]').forEach(function (e) { e.textContent = words[e.getAttribute('data-t')]; });
+      if (arabic) page.querySelector('form').dir = 'rtl';
+
+      function state(where, kind, text) {
+        var e = page.querySelector(where);
+        e.setAttribute('data-state', kind);
+        e.textContent = text;
+      }
+
+      function showEngine() {
+        state('#smEngine', '', words.checking);
+        return ApiClient.getJSON(ApiClient.getUrl('SkipMark/Status')).then(function (s) {
+          var problem = (arabic && (s.Problem_ar || s.problem_ar)) || s.Problem || s.problem, device = s.Device || s.device;
+          if (!(s.Ok || s.ok)) state('#smEngine', 'bad', words.noAnswer);
+          else if (problem) state('#smEngine', (s.Blocked || s.blocked) ? 'bad' : 'warn', problem);
+          else state('#smEngine', 'good', words.running + device);
+        }, function () { state('#smEngine', 'bad', words.error); });
+      }
+
+      function findTask() {
+        return ApiClient.getScheduledTasks().then(function (all) {
+          return all.filter(function (t) { return t.Key === 'TaskExtractMediaSegments'; })[0];
+        });
+      }
+
+      function later(work, ms) { clearTimeout(timer); if (open) timer = setTimeout(work, ms); }
+
+      // before: start time of the run that was there when a new one was asked for
+      function showScan(before, tries) {
+        clearTimeout(timer);
+        return findTask().then(function (t) {
+          var last = t && t.LastExecutionResult;
+          if (!t) state('#smScan', 'bad', words.noTask);
+          else if (t.State !== 'Idle') {
+            state('#smScan', 'warn', words.scanning + Math.floor(t.CurrentProgressPercentage || 0) + '%');
+            later(showScan, 3000);
+          } else if (tries > 0 && (last ? last.StartTimeUtc : '') === before) {
+            state('#smScan', 'warn', words.starting);
+            later(function () { showScan(before, tries - 1); }, 1500);
+          } else if (!last) state('#smScan', '', words.never);
+          else {
+            var good = last.Status === 'Completed';
+            state('#smScan', good ? 'good' : 'bad', (good ? words.done : words.failed) + new Date(last.EndTimeUtc).toLocaleString(arabic ? 'ar-u-nu-latn' : undefined));
+          }
+        }, function () { state('#smScan', 'bad', words.error); });
+      }
+
+      function save() {
+        return ApiClient.getPluginConfiguration(id).then(function (c) {
+          c.EngineUrl = page.querySelector('#smUrl').value.trim();
+          c.Intros = page.querySelector('#smIntros').checked;
+          c.Credits = page.querySelector('#smCredits').checked;
+          c.Movies = page.querySelector('#smMovies').checked;
+          return ApiClient.updatePluginConfiguration(id, c);
+        });
+      }
+
+      function lock(on) { page.querySelectorAll('.smButtons button').forEach(function (b) { b.disabled = on; }); }
+
+      function ready() {
+        if (/^https?:\/\/[^\s\/]+/i.test(page.querySelector('#smUrl').value.trim())) return true;
+        Dashboard.alert(words.badUrl);
+        return false;
+      }
+
       page.addEventListener('pageshow', function () {
+        open = true;
+        lock(true);                       // nothing can be saved before the saved choices are on the page
         ApiClient.getPluginConfiguration(id).then(function (c) {
           page.querySelector('#smUrl').value = c.EngineUrl;
           page.querySelector('#smIntros').checked = c.Intros;
           page.querySelector('#smCredits').checked = c.Credits;
           page.querySelector('#smMovies').checked = c.Movies;
-        });
+          lock(false);
+        }, function () { Dashboard.alert(words.error); });
+        showEngine();
+        showScan();
       });
+      page.addEventListener('pagehide', function () { open = false; clearTimeout(timer); });
+
       page.querySelector('#SkipMarkForm').addEventListener('submit', function (e) {
         e.preventDefault();
-        ApiClient.getPluginConfiguration(id).then(function (c) {
-          c.EngineUrl = page.querySelector('#smUrl').value.trim();
-          c.Intros = page.querySelector('#smIntros').checked;
-          c.Credits = page.querySelector('#smCredits').checked;
-          c.Movies = page.querySelector('#smMovies').checked;
-          ApiClient.updatePluginConfiguration(id, c).then(Dashboard.processPluginConfigurationUpdateResult);
-        });
+        if (!ready()) return;
+        lock(true);
+        save().then(function (r) { Dashboard.processPluginConfigurationUpdateResult(r); showEngine(); }, function () { Dashboard.alert(words.saveError); })
+          .then(function () { lock(false); });
+      });
+
+      page.querySelector('#smStart').addEventListener('click', function () {
+        if (!ready()) return;
+        lock(true);
+        save().then(function () {
+          showEngine();
+          return findTask().then(function (t) {
+            if (!t) return showScan();
+            var last = t.LastExecutionResult ? t.LastExecutionResult.StartTimeUtc : '';
+            if (t.State !== 'Idle') return showScan();
+            return ApiClient.startScheduledTask(t.Id).then(function () {
+              state('#smScan', 'warn', words.starting);
+              later(function () { showScan(last, 10); }, 1000);
+            });
+          }).catch(function () { Dashboard.alert(words.startError); });
+        }, function () { Dashboard.alert(words.saveError); }).then(function () { lock(false); });
       });
     })();
   </script>

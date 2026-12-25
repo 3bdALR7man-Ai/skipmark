@@ -108,6 +108,68 @@ class FirstCard(unittest.TestCase):
         self.assertEqual(credits.first_card(Tape(), 1000), 1000)
 
 
+class WalkBack(unittest.TestCase):
+    def test_faint_text_and_plain_pictures_are_followed_a_few_seconds_only(self):
+        class Long:
+            def __init__(self, before):
+                self.before = before
+
+            def at(self, t):
+                return (credits.CARD + 10, 0.3, 0.0) if t >= 1000 else self.before if t >= 850 else (0, 0.9, 0.0)
+        for before in ((credits.FAINT, 0.9, 0.0), (0, 0.4, 0.0), (0, 0.05, 0.0)):
+            self.assertGreaterEqual(credits.first_card(Long(before), 1000), 1000 - credits.BRIDGE - 3, before)
+
+
+class BrokenReading(unittest.TestCase):
+    def read(self, *runs):
+        """runs: (frames delivered, exit code) of each ffmpeg call. Frame k is filled with the number k."""
+        import io
+        import media
+        calls = iter(runs)
+
+        def popen(*a, **k):
+            n, code = next(calls)
+            p = mock.Mock(returncode=code)
+            p.stdout = io.BytesIO(b"".join(bytes([i]) * 8 for i in range(n)))
+            p.poll.return_value = code
+            return p
+        with mock.patch.object(media.subprocess, "Popen", popen):
+            return [int(f[0, 0]) for f in media.frames("x.mkv", 0, 5, 1, 4, 2, gray=True)]
+
+    def test_second_reading_goes_on_where_the_first_broke_off(self):
+        self.assertEqual(self.read((2, 1), (5, 0)), [0, 1, 2, 3, 4])
+        self.assertEqual(self.read((5, 0)), [0, 1, 2, 3, 4])
+        self.assertEqual(self.read((0, 0), (0, 0)), [])                 # past the end of the video: nothing, but no fault
+
+    def test_a_failure_is_not_an_empty_answer(self):
+        with self.assertRaisesRegex(RuntimeError, "damaged"):
+            self.read((2, 1), (3, 1))
+
+
+class LastSeconds(unittest.TestCase):
+    def tape(self, story_from):
+        class T:
+            data = {t: 0 for t in range(960, 1000)}
+
+            def at(self, t):
+                return (0, 0.8, 0.0) if t >= story_from else (credits.CARD, 0.2, 0.0)
+        return T()
+
+    def test_a_scene_after_the_credits_is_not_skipped(self):
+        self.assertEqual(credits.real_end(self.tape(985), 900, 1000.0, 1000.0), 985.0)
+        self.assertEqual(credits.real_end(self.tape(2000), 900, 1000.0, 1000.0), 1000.0)      # credits to the very end
+        self.assertEqual(credits.real_end(self.tape(985), 900, 970.0, 1000.0), 970.0)         # the end was found already
+
+    def test_folders_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "folders.txt")
+            with mock.patch.object(server, "FOLDERS", f):
+                self.assertEqual(server.folders(), [])
+                with open(f, "w", encoding="utf-8") as h:
+                    h.write("# note\n/media = H:/series\nbroken line\n")
+                self.assertEqual(server.local_path("/media/a.mkv", server.folders()), "H:/series/a.mkv")
+
+
 class PlexStyle(unittest.TestCase):
     def test_default_answer_is_kept_as_it_is(self):
         found = {"segments": [(2400.123, 2450.0), (2500.456, 2600.0)]}
@@ -171,13 +233,14 @@ class SharedPicture(unittest.TestCase):
         with mock.patch.object(shared, "equal_frames", return_value=[np.concatenate([story, titles])] * 2):
             self.assertEqual(shared.opening_start("x.mkv", 100.0, [("a", 0), ("b", 0)]), 100.0)
             self.assertIsNone(shared.opening_start("x.mkv", 95.0, [("a", 0)] * 5))      # two of five neighbours are not enough
-        with mock.patch.object(shared, "equal_frames", return_value=[np.concatenate([titles, story])] * 2):
+        with mock.patch.multiple(shared, equal_frames=mock.Mock(return_value=[np.concatenate([titles, story])] * 2),
+                                 lettered=lambda path, lo, length, fps: np.ones(int(length * fps) + 1, bool)):
             self.assertEqual(shared.opening_last("x.mkv", 100.0, [("a", 0), ("b", 0)]), 100.0)
 
     def test_titles_that_go_on_after_the_shared_sound(self):
         def frames(path, pairs, lo, length, fps, soft):       # the same picture until second 170, the shared sound ends at 100
             return [np.arange(lo, lo + length, 1 / fps) < 170] * 2
-        with mock.patch.object(shared, "equal_frames", side_effect=frames):
+        with mock.patch.multiple(shared, equal_frames=frames, lettered=lambda path, lo, length, fps: np.ones(int(length * fps) + 1, bool)):
             self.assertAlmostEqual(shared.opening_last("x.mkv", 100.0, [("a", 0), ("b", 0)]), 170.0, delta=0.15)
 
     def test_music_under_different_scenes_is_not_an_opening(self):
@@ -190,7 +253,7 @@ class SharedPicture(unittest.TestCase):
         others = [("n%d.mkv" % k, None) for k in range(7)]
         with mock.patch.multiple(skipmark, exact_runs=mock.Mock(return_value=[]), consensus=mock.Mock(return_value=(100.0, 160.0, 2)),
                                  opening_pairs=mock.Mock(return_value=[]), opening_start=mock.Mock(return_value=None),
-                                 opening_last=mock.Mock(return_value=None), opening_edge=lambda p, t, kind, d, exact=False: (t, "cut")):
+                                 opening_last=mock.Mock(return_value=None), opening_edge=lambda p, t, kind, d, exact=False, pairs=(): (t, "cut")):
             with mock.patch.object(skipmark, "same_opening", return_value=True):
                 self.assertEqual(skipmark.find_intro("x.mkv", 2600.0, [], others)["confidence"], "medium")
             with mock.patch.object(skipmark, "same_opening", return_value=False):
@@ -202,6 +265,86 @@ class SharedPicture(unittest.TestCase):
         self.assertFalse(shared.alike(a, brighter).any())
         self.assertTrue(shared.alike(a, brighter, any_tone=True).all())
         self.assertFalse(shared.alike(a, brighter[:, ::-1], any_tone=True).any())      # another picture stays another picture
+
+    def test_a_long_fade_in_from_black_is_not_skipped(self):
+        import refine
+        def clip(black):                                   # titles, black, story; the shared picture ends 3 s into the clip
+            f = np.full((12 * refine.FPS, refine.H, refine.W), 120, np.int16)
+            f[3 * refine.FPS:int((3 + black) * refine.FPS)] = 0
+            return f
+        for black, want in ((2, 102.0), (3, 103.0), (8, 104.0)):
+            f = clip(black)
+            with mock.patch.multiple(refine, frames=mock.Mock(return_value=f), lettered=mock.Mock(return_value=f.max(axis=(1, 2)) >= refine.LETTERING)):
+                self.assertAlmostEqual(refine.opening_edge("x.mkv", 100.0, "end", 3000.0, exact=True)[0], want, delta=0.1)
+
+    def test_small_lettering_on_black_is_still_a_title(self):
+        def frames(path, pairs, lo, length, fps, soft):    # equal until 110; a tiny line of text on black from 104 on
+            return [np.arange(lo, lo + length, 1 / fps) < 110] * 2
+        def grab(path, lo, length, fps=shared.FPS):
+            f = np.zeros((int(round(length * fps)), shared.H, shared.W), np.uint8)
+            f[:, 20, 30:33] = 85
+            return f
+        with mock.patch.multiple(shared, equal_frames=frames, lettered=lambda path, lo, length, fps: grab(path, lo, length, fps).max(axis=(1, 2)) >= refine.LETTERING):
+            self.assertAlmostEqual(shared.opening_last("x.mkv", 100.0, [("a", 0), ("b", 0)]), 110.0, delta=0.3)
+
+    def test_the_name_of_the_episode_on_black_is_skipped_too(self):
+        import refine
+        f = np.full((19 * refine.FPS, refine.H, refine.W), 120, np.int16)      # titles, 12 s black with a small line at 8 to 11 s, story
+        f[3 * refine.FPS:15 * refine.FPS] = 0
+        f[10 * refine.FPS:14 * refine.FPS, 20, 30:33] = 85
+        with mock.patch.multiple(refine, frames=mock.Mock(return_value=f), lettered=mock.Mock(return_value=f.max(axis=(1, 2)) >= refine.LETTERING)):
+            self.assertAlmostEqual(refine.opening_edge("x.mkv", 100.0, "end", 3000.0, pairs=[("a", 0), ("b", 0)])[0], 112.0, delta=0.1)
+
+    def test_a_date_in_the_story_is_not_skipped(self):
+        F = refine.FPS
+        name, date = slice(4 * F, 8 * F), slice(11 * F, 14 * F)
+        lit = np.zeros(16 * F, bool); lit[name] = lit[date] = True
+        named = np.zeros(16 * F, bool); named[name] = True
+        self.assertEqual(refine.after_cards(lit, [named] * 3, 1 * F, 16 * F), (8 * F - 1, 11 * F))     # the name, then stop before the date
+        only = np.zeros(16 * F, bool); only[date] = True
+        self.assertEqual(refine.after_cards(only, [named] * 3, 1 * F, 16 * F), (1 * F, 11 * F))        # only this episode shows it: story
+        self.assertEqual(refine.after_cards(np.zeros(16 * F, bool), [], 1 * F, 16 * F), (1 * F, 16 * F))
+
+    def test_black_after_the_titles_is_not_a_title(self):
+        def frames(path, pairs, lo, length, fps, soft):    # equal until 110, black in every episode from 104 on
+            return [np.arange(lo, lo + length, 1 / fps) < 110] * 2
+        def grab(path, lo, length, fps=shared.FPS):
+            t = np.arange(lo, lo + length - 1e-6, 1 / fps)
+            return np.where(t < 104, 120, 0)[:, None, None] * np.ones((1, shared.H, shared.W), np.uint8)
+        with mock.patch.multiple(shared, equal_frames=frames, lettered=lambda path, lo, length, fps: grab(path, lo, length, fps).max(axis=(1, 2)) >= refine.LETTERING):
+            self.assertAlmostEqual(shared.opening_last("x.mkv", 100.0, [("a", 0), ("b", 0)]), 104.0, delta=0.3)
+
+    def whole_way(self, kind):
+        """find_intro() on drawn videos: the same titles from 60 to 100 in every episode, then what `kind` says."""
+        import zlib
+        import media
+
+        def video(path, start, length, fps, w, h, gray=False, bars=False):
+            for k in range(int(round(length * fps))):
+                t = start + k / fps + 1e-6
+                me = path == "x.mkv"
+                if 60 <= t < 100:
+                    seed = int(t * 2)
+                elif (kind == "date" and 100 <= t < 110) or (kind == "late black" and me and 104 <= t < 110):
+                    f = np.zeros((h, w), np.uint8)
+                    if kind == "date" and me and 102 <= t < 105:
+                        f[int(h * .55), int(w * .4):int(w * .55)] = 200
+                    yield f
+                    continue
+                else:
+                    seed = zlib.crc32(path.encode()) + int(t)
+                yield np.kron(np.random.default_rng(seed).integers(30, 220, (9, 16)), np.ones((h // 9, w // 16))).astype(np.uint8)
+        pairs = [("a.mkv", 0.0), ("b.mkv", 0.0), ("c.mkv", 0.0)]
+        with mock.patch.object(media, "frames", video), \
+             mock.patch.multiple(skipmark, exact_runs=mock.Mock(return_value=[]), opening_pairs=mock.Mock(return_value=pairs),
+                                 consensus=mock.Mock(return_value=(60 - intro.LAG, 100 - intro.LAG, 3))):
+            return skipmark.find_intro("x.mkv", 2600.0, [], [(f, None) for f, _ in pairs])
+
+    def test_whole_way_a_date_only_this_episode_has_stays(self):
+        self.assertAlmostEqual(self.whole_way("date")["end"], 102.0, delta=0.3)
+
+    def test_whole_way_a_black_gap_later_in_the_story_is_not_the_end(self):
+        self.assertAlmostEqual(self.whole_way("late black")["end"], 100.0, delta=0.3)
 
     def test_thin_shapes_slightly_apart_are_the_same_opening(self):
         a = np.zeros((4, shared.H, shared.W), np.uint8)
@@ -233,7 +376,7 @@ class Opening(unittest.TestCase):
     def edge(self, kind, *parts):
         """parts: (frames, brightness). The shared sound starts or ends at second 100."""
         clip = np.concatenate([np.full((n, refine.H, refine.W), v, np.int16) for n, v in parts])
-        with mock.patch.object(refine, "frames", return_value=clip):
+        with mock.patch.multiple(refine, frames=mock.Mock(return_value=clip), lettered=mock.Mock(return_value=clip.max(axis=(1, 2)) >= refine.LETTERING)):
             return refine.opening_edge("x.mkv", 100.0, kind, 2600.0)
 
     def test_black_gap_belongs_to_the_opening(self):

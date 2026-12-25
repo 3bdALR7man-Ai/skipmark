@@ -15,6 +15,8 @@ using MediaBrowser.Model;
 using MediaBrowser.Model.MediaSegments;
 using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Serialization;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -43,7 +45,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 
     public override string Name => "SkipMark";
 
-    public override string Description => "Accurate local intro and end-credits segments.";
+    public override string Description => "The skip button, right on time.";
 
     public override Guid Id => new("8b1f6a52-3c0e-4b7d-8f55-6a0f0d1e9c22");
 
@@ -55,6 +57,32 @@ public class Registrator : IPluginServiceRegistrator
 {
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost) =>
         serviceCollection.AddSingleton<IMediaSegmentProvider, SkipMarkProvider>();
+}
+
+public record EngineStatus(bool Ok, bool Blocked, string? Problem, string? Problem_ar, string? Device);
+
+/// <summary>Tells the settings page whether the server (not the browser) can reach the engine.</summary>
+[ApiController]
+[Route("SkipMark")]
+[Authorize(Policy = "RequiresElevation")]
+public class StatusController : ControllerBase
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4) };
+
+    [HttpGet("Status")]
+    public async Task<ActionResult<EngineStatus>> Status(CancellationToken cancel)
+    {
+        try
+        {
+            return await Http.GetFromJsonAsync<EngineStatus>(Plugin.Instance!.Configuration.EngineUrl.TrimEnd('/') + "/health", cancel)
+                .ConfigureAwait(false) ?? new EngineStatus(false, false, null, null, null);
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or InvalidOperationException or UriFormatException
+                                  || (e is OperationCanceledException && !cancel.IsCancellationRequested))
+        {
+            return new EngineStatus(false, false, null, null, null);
+        }
+    }
 }
 
 public record Segment(double Start, double End, string? Confidence, string? Method);
@@ -82,9 +110,15 @@ public class SkipMarkProvider(ILibraryManager library, ILogger<SkipMarkProvider>
         }
 
         var o = Plugin.Instance!.Configuration;
+        var wantIntro = o.Intros && item is Episode;
+        if (!wantIntro && !o.Credits)
+        {
+            return [];
+        }
+
         // StringContent (not PostAsJsonAsync) so the request carries a Content-Length instead of being chunked.
         using var body = new StringContent(
-            JsonSerializer.Serialize(new { path = item.Path }), Encoding.UTF8, "application/json");
+            JsonSerializer.Serialize(new { path = item.Path, intros = wantIntro, credits = o.Credits }), Encoding.UTF8, "application/json");
         using var reply = await Send(o.EngineUrl.TrimEnd('/'), body, cancellationToken).ConfigureAwait(false);
         if (!reply.IsSuccessStatusCode)
         {
@@ -95,12 +129,15 @@ public class SkipMarkProvider(ILibraryManager library, ILogger<SkipMarkProvider>
 
         var found = await reply.Content.ReadFromJsonAsync<Result>(cancellationToken).ConfigureAwait(false);
         var list = new List<MediaSegmentDto>();
-        if (o.Intros && item is Episode && found?.Intro is { } intro && intro.Start >= 0 && intro.End > intro.Start)
+        // Nothing outside the video, for example when the file was replaced after the last library scan.
+        var length = item.RunTimeTicks is > 0 ? item.RunTimeTicks.Value / (double)TimeSpan.TicksPerSecond : double.MaxValue;
+        if (wantIntro && found?.Intro is { } intro && intro.Start >= 0 && intro.End > intro.Start && intro.End < length)
         {
             list.Add(Make(item.Id, MediaSegmentType.Intro, intro));
         }
 
-        if (o.Credits && found?.Credits is { } credits && credits.End > credits.Start)
+        if (o.Credits && found?.Credits is { } credits && credits.End > credits.Start && credits.End <= length + 2
+            && (length == double.MaxValue || credits.Start > length / 2))
         {
             list.Add(Make(item.Id, MediaSegmentType.Outro, credits));
         }

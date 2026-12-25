@@ -37,9 +37,9 @@ $h = $null
 foreach ($i in 1..60) { $h = Health; if ($h) { break }; Start-Sleep 1 }
 Check "startup shortcut starts the engine" ($h.ok -and $h.refine)
 
-function Run-Setup($log) {
+function Run-Setup($log, $tasks = "endfirst,emby,jellyfin,autostart", $dir = $app) {
     $p = Start-Process $Setup -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LANG=ar",
-        "/TASKS=endfirst,emby,jellyfin,autostart", "/DIR=$app", "/LOG=$log"
+        "/TASKS=$tasks", "/DIR=$dir", "/LOG=$log"
     $null = $p.Handle
     if (-not $p.WaitForExit(300000)) { Get-Content $log -Tail 40; throw "setup did not finish in 5 minutes" }
     $p.ExitCode
@@ -70,6 +70,20 @@ foreach ($i in 1..60) { if (Health) { break }; Start-Sleep 1 }
 Check "setup stops when another copy runs" ((Run-Setup "$env:RUNNER_TEMP\other.log") -ne 0)
 Check "the other copy is left running" ((Health).home -like "*OtherCopy*")
 & "$other\python\python.exe" "$other\engine\server.py" --stop
+
+# a folder with somebody's own files is refused and stays as it is
+$own = "$env:RUNNER_TEMP\OwnFiles"
+New-Item -ItemType Directory -Force "$own\python" | Out-Null
+Set-Content "$own\python\mine.txt" "keep"
+Check "setup refuses a folder with other files" ((Run-Setup "$env:RUNNER_TEMP\own.log" -dir $own) -ne 0)
+Check "those files are untouched" ((Get-Content "$own\python\mine.txt") -eq "keep")
+
+# an update with the startup option switched off removes the shortcut, and removal works while the engine runs
+Check "update without the startup option" ((Run-Setup "$env:RUNNER_TEMP\off.log" -tasks "endfirst,emby,jellyfin") -eq 0)
+Check "the old startup shortcut is gone" (-not (Test-Path $startup))
+$h = $null
+foreach ($i in 1..60) { $h = Health; if ($h) { break }; Start-Sleep 1 }
+Check "the engine runs before the removal" ($h.ok)
 
 Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
 foreach ($i in 1..30) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }

@@ -2,11 +2,12 @@
 
 GET  /         -> small status page for people
 GET  /health   -> the same facts as JSON
-POST /analyze  {"path": "...", "force": false}  -> same JSON as skipmark.py --json
+POST /analyze  {"path": "...", "force": false, "intros": true, "credits": true}  -> same JSON as skipmark.py --json
 
 Listens on 127.0.0.1 only. Docker Desktop containers reach it as host.docker.internal.
 """
 import argparse
+import ctypes
 import html
 import json
 import os
@@ -24,6 +25,7 @@ from skipmark import VERSION, VIDEO, analyze
 HOME = os.path.dirname(os.path.abspath(__file__))
 HOSTS = {"127.0.0.1", "localhost", "host.docker.internal"}
 LOG_LIMIT = 1 << 20
+FOLDERS = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.cache"), "skipmark", "folders.txt")
 PROBLEMS = {"missing": "ffmpeg was not found: install it (or Emby or Jellyfin) and start the engine again",
             "no chromaprint": "this ffmpeg was built without chromaprint: end credits work, intros cannot be found"}
 PROBLEMS_AR = {"missing": "ما لقينا ffmpeg. ركّبه وشغّل المحرك من جديد",
@@ -62,12 +64,23 @@ def mapping(text):
     return src, dst
 
 
+def folders():
+    """SERVER_PATH=LOCAL_PATH lines of folders.txt. Read for every request, so a change needs no restart."""
+    try:
+        with open(FOLDERS, encoding="utf-8-sig") as f:
+            parts = [line.strip().partition("=") for line in f if not line.lstrip().startswith("#")]
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [(src.strip(), dst.strip()) for src, _, dst in parts if src.strip() and dst.strip()]
+
+
 def clock(seconds):
     s = int(seconds)
     return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30                              # seconds for a caller to finish its request
     maps = []
     refine = False
     problem = None                            # see media.ffmpeg_problem()
@@ -106,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.allowed():
             if self.path == "/health":
                 self.reply(200, {"ok": True, "version": VERSION, "device": plex_credits.DEVICE, "refine": self.refine,
-                                 "problem": self.problem and PROBLEMS[self.problem], "blocked": self.problem == "missing",
+                                 "problem": self.problem and PROBLEMS[self.problem], "problem_ar": self.problem and PROBLEMS_AR[self.problem], "blocked": self.problem == "missing",
                                  "pid": os.getpid(), "home": HOME})
             elif self.path == "/":
                 self.reply(200, self.status_page(), "text/html")
@@ -123,17 +136,20 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 65536:
                 return self.reply(400, {"error": "bad request size"})
             req = json.loads(self.rfile.read(size).decode("utf-8"))
-            path = local_path(req["path"], self.maps)
+            path = local_path(req["path"], self.maps + folders())
+            intros, credits = req.get("intros") is not False, req.get("credits") is not False
+            if not (intros or credits):
+                return self.reply(400, {"error": "nothing asked for"})
             if os.path.splitext(path)[1].lower() not in VIDEO:
                 return self.reply(415, {"error": "not a video file"})
             if not os.path.isfile(path):
-                return self.reply(404, {"error": "file not found", "path": path})
+                return self.reply(404, {"error": "file not found on the engine's computer. Media server in Docker? Write its folders in " + FOLDERS + ", for example /media=H:/series", "path": path})
         except (KeyError, TypeError, AttributeError, ValueError) as exc:
             return self.reply(400, {"error": f"bad request: {exc}"})
         if self.problem == "missing":
             return self.reply(503, {"error": PROBLEMS["missing"]})
         try:
-            found = analyze(path, bool(req.get("force")), refine=self.refine)
+            found = analyze(path, bool(req.get("force")), refine=self.refine, intros=intros, credits=credits)
             Handler.done += 1
             Handler.last = os.path.basename(path), found["credits"] and found["credits"]["start"]
             self.reply(200, found)
@@ -162,6 +178,34 @@ def running(port):
     return answer if isinstance(answer, dict) and answer.get("ok") else None      # some other program may live on this port
 
 
+def program_of(pid):
+    """Full path of the program behind a process number, or None."""
+    if os.name != "nt":
+        try:
+            return os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            return None
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_ulong)]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, False, int(pid))             # only the right to ask for its name
+    if not h:
+        return None
+    try:
+        name, size = ctypes.create_unicode_buffer(32768), ctypes.c_ulong(32768)
+        return name.value if k.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size)) else None
+    finally:
+        k.CloseHandle(h)
+
+
+def is_engine(pid):
+    """Does this number belong to the same Python as ours? The answer on the port alone is no proof."""
+    ours = {os.path.dirname(os.path.realpath(p)) for p in (sys.executable, getattr(sys, "_base_executable", None)) if p}
+    program = program_of(pid)
+    return bool(program) and os.path.normcase(os.path.dirname(os.path.realpath(program))) in {os.path.normcase(d) for d in ours}
+
+
 def stop(port):
     """Stop the engine started from this same folder. Any other copy is left alone."""
     other = running(port)
@@ -170,6 +214,9 @@ def stop(port):
         return 0
     if os.path.normcase(other.get("home") or "") != os.path.normcase(HOME):
         print("the engine on this port was started from another folder, left running")
+        return 1
+    if not is_engine(other["pid"]):
+        print("the process behind this port is not the engine, left running")
         return 1
     os.kill(other["pid"], signal.SIGTERM)
     for _ in range(50):

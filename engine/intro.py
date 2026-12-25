@@ -101,13 +101,22 @@ def runs(a, b, shift):
     return out
 
 
+SEEN = {}                    # the last comparisons: one analysis asks for the same pair several times
+
+
 def compare(a, b):
     """Return (runs in a, runs in b)."""
+    hit = SEEN.get((id(a), id(b)))
+    if hit and hit[0] is a and hit[1] is b:
+        return hit[2]
     ra, rb = [], []
     for shift in candidate_shifts(a, b):
         for s, e in runs(a, b, shift):
             ra.append((s, e))
             rb.append((s + shift, e + shift))
+    if len(SEEN) >= 32:
+        SEEN.clear()
+    SEEN[id(a), id(b)] = a, b, (ra, rb)
     return ra, rb
 
 

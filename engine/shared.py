@@ -4,10 +4,13 @@ The closing sequence shows the same pictures in every episode of a season; the s
 end music they share, and the first moment from which their pictures stay equal is the end of the story. This tells a real closing
 card from a sign, a screen or a programme logo inside the last scene.
 """
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 
 import media
 from intro import STEP, compare
+from refine import lettered
 
 FPS, W, H = 5, 64, 36
 PLAY = 2                         # frames of play when lining up two episodes (one audio step is 0.12 s)
@@ -21,7 +24,7 @@ OPEN_FPS = 10                    # openings are cut faster than closing titles, 
 
 
 def grab(path, start, length, fps=FPS):
-    fs = list(media.frames(path, start, length, fps, W, H, gray=True))
+    fs = list(media.frames(path, start, length, fps, W, H, gray=True, bars=True))
     return np.stack(fs) if fs else np.zeros((0, H, W), np.uint8)
 
 
@@ -85,12 +88,11 @@ def equal_frames(path, pairs, lo, length, fps=FPS, soft=False):
     """For each (file, shift): which frames from `lo` on show the same picture in both episodes."""
     play = PLAY * fps // FPS
     ready = soften if soft else np.asarray
-    mine = ready(grab(path, lo, length, fps))
+    wanted = [(path, lo, length)] + [(f, lo + shift - PLAY / FPS, length + 2 * PLAY / FPS) for f, shift in pairs if lo + shift - PLAY / FPS >= 0]
+    with ThreadPoolExecutor(len(wanted)) as pool:          # all episodes are read side by side
+        mine, *others = pool.map(lambda w: ready(grab(*w, fps)), wanted)
     out = []
-    for f, shift in pairs:
-        if lo + shift - PLAY / FPS < 0:
-            continue
-        other = ready(grab(f, lo + shift - PLAY / FPS, length + 2 * PLAY / FPS, fps))
+    for other in others:
         n = min(len(mine), len(other) - 2 * play)
         if n >= HOLD * fps:
             out.append(np.any([alike(mine[:n], other[p:p + n], any_tone=soft) for p in range(2 * play + 1)], axis=0))
@@ -111,7 +113,7 @@ def opening_pairs(a, near, at):
 
 def agreed(votes, asked):
     """The common answer, or None when fewer than half of the neighbours have one or they do not agree."""
-    if not votes or 2 * len(votes) < asked:
+    if len(votes) < max(1, min(2, asked)) or 2 * len(votes) < asked:
         return None
     at = float(np.median(votes))
     return at if sum(abs(v - at) <= 1.0 for v in votes) >= min(2, len(votes)) else None
@@ -151,6 +153,22 @@ def opening_last(path, at, pairs):
         if found < hi - 1.5:
             break
         lo, hi = hi - 5, hi + 30
+    if found is not None:                                  # black is the same in every episode too, but it is not a title
+        lo = max(0.0, found - 12)
+        wanted = [(path, lo)] + [(f, lo + shift) for f, shift in pairs if lo + shift >= 0]
+        with ThreadPoolExecutor(len(wanted)) as pool:
+            mine, *others = pool.map(lambda w: lettered(*w, found - lo, FPS), wanted)
+        if mine.any():                                     # lettering that only this episode has ("July 1945") is story
+            votes = np.zeros(len(mine), dtype=int)
+            for o in others:
+                if len(o):
+                    o = np.convolve(o, np.ones(2 * PLAY + 1), "same") > 0
+                    n = min(len(o), len(votes))
+                    votes[:n] += o[:n]
+            both = np.nonzero(mine & (votes >= max(1, min(2, len(others)))))[0]
+            if not len(both):
+                return None
+            found = min(found, lo + (both[-1] + 1) / FPS)
     return found
 
 
@@ -159,7 +177,7 @@ def same_opening(path, start, end, pairs):
     half = min(end - start, 40.0) / 2
     middle = (start + end) / 2
     shares = [float(same.mean()) for same in equal_frames(path, pairs, middle - half, 2 * half, soft=True)]
-    return bool(shares) and sum(v >= 0.25 for v in shares) >= min(2, len(shares))
+    return sum(v >= 0.25 for v in shares) >= 2
 
 
 def shared_start(path, dur, me, near, guess):

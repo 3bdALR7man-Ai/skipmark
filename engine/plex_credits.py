@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 import cv2
 import numpy as np
@@ -20,6 +21,7 @@ from media import FFMPEG, QUIET, duration_of
 
 LAYER = "feature_fusion/Conv_7/Sigmoid"
 NET, DEVICE = None, None
+ONE = threading.RLock()            # the model answers one caller at a time; two at once crash the program
 
 
 def _cells(n, img):
@@ -50,27 +52,29 @@ def _on_gpu():
 
 def net():
     global NET, DEVICE
-    if NET is None:
-        if not os.path.isfile(MODEL):
-            raise RuntimeError("text model is missing, run: python engine/get_model.py")
-        NET, DEVICE = _on_gpu() or (cv2.dnn.readNet(MODEL), "CPU")
-    return NET
+    with ONE:
+        if NET is None:
+            if not os.path.isfile(MODEL):
+                raise RuntimeError("text model is missing, run: python engine/get_model.py")
+            NET, DEVICE = _on_gpu() or (cv2.dnn.readNet(MODEL), "CPU")
+        return NET
 
 
 def scores(blob):
     """Text score per cell. When the graphics card stops answering (driver reset, sleep), the processor takes over."""
     global NET, DEVICE
-    n = net()
-    try:
-        n.setInput(blob)
-        return n.forward(LAYER)[0, 0]
-    except cv2.error as exc:
-        if DEVICE == "CPU":
-            raise
-        print(f"{DEVICE} stopped answering, going on with the processor: {str(exc)[:200]}", file=sys.stderr, flush=True)
-        NET, DEVICE = cv2.dnn.readNet(MODEL), "CPU"
-        NET.setInput(blob)
-        return NET.forward(LAYER)[0, 0]
+    with ONE:
+        n = net()
+        try:
+            n.setInput(blob)
+            return n.forward(LAYER)[0, 0].copy()
+        except cv2.error as exc:
+            if DEVICE == "CPU":
+                raise
+            print(f"{DEVICE} stopped answering, going on with the processor: {str(exc)[:200]}", file=sys.stderr, flush=True)
+            NET, DEVICE = cv2.dnn.readNet(MODEL), "CPU"
+            NET.setInput(blob)
+            return NET.forward(LAYER)[0, 0].copy()
 
 
 def measure(jpg):
@@ -96,12 +100,12 @@ def extract(path, start, tmp):
     for hw in (["-hwaccel", "cuda"], []):
         for f in glob.glob(os.path.join(tmp, "*.jpg")):
             os.remove(f)
-        subprocess.run([FFMPEG, "-nostdin", "-v", "error", *hw, "-skip_frame", "noref", "-ss", str(start), "-i", path,
+        r = subprocess.run([FFMPEG, "-nostdin", "-v", "error", *hw, "-skip_frame", "noref", "-ss", str(start), "-i", path,
                         "-map", "0:v:0", "-vf", "fps=0.5,scale=w=320:h=320:force_original_aspect_ratio=increase",
                         "-f", "image2", os.path.join(tmp, "thumb-%05d.jpg")],
                        capture_output=True, timeout=900, **QUIET)
         files = sorted(glob.glob(os.path.join(tmp, "*.jpg")))
-        if files:
+        if files and not r.returncode:
             return files
     return []
 

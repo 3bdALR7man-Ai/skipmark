@@ -140,16 +140,21 @@ wait(lambda: all(t["State"] == "Idle" for t in api("GET", "/ScheduledTasks")), 3
 options(EngineUrl="http://host.docker.internal:9")
 status, why = run()
 check(f"1 engine off fails and says why: {why}", status == "Failed" and "does not answer" in why)
+options(OnlySeries="No Such Show")
+status, why = run()
+check(f"1 a missing series fails instead of scanning everything: {why}", status == "Failed" and "not found" in why)
 options()
 start = markers()
 check("2 dry run writes nothing", run()[0] == "Completed" and markers() == start)
-options(WriteMarkers=True)
+options(WriteMarkers=True, OnlySeries="Sand City")      # by name, as older versions saved it
 check("3 write run completes", run()[0] == "Completed")
 wrote = markers()
 for k, v in sorted(wrote.items()):
     print("   ", k, [m for m in v if m[0] != "Chapter"], "chapters kept:",
           [m for m in v if m[0] == "Chapter"] == [m for m in start[k] if m[0] == "Chapter"])
 check("3 every marker within one second", on_time(wrote))
+last = json.loads(docker("exec", NAME, "cat", "/config/plugins/configurations/SkipMark/last-run.json").stdout or "{}")
+check(f"3 settings page knows the last scan: {last}", last.get("marked") == len(truth) and last.get("failed") == 0 and not last.get("trial"))
 check("3 chapters kept", all([m for m in v if m[0] == "Chapter"] == [m for m in start[k] if m[0] == "Chapter"] for k, v in wrote.items()))
 check("4 second run changes nothing", run()[0] == "Completed" and markers() == wrote)
 options(WriteMarkers=True, ReplaceExisting=True)

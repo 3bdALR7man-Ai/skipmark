@@ -7,11 +7,36 @@ import numpy as np
 import media
 
 FPS, W, H = 12, 64, 36
+LONG_BLACK = 4 * FPS         # a first scene can fade in from black for many seconds: never skip more empty black than this
+LETTERING = 48               # brightest point of a frame with a title on it, however small; black and faint stars stay below
 
 
 def frames(path, start, length):
     fs = list(media.frames(path, start, length, FPS, W, H, gray=True))
     return np.stack(fs).astype(np.int16) if fs else np.zeros((0, H, W), np.int16)
+
+
+def lettered(path, start, length, fps=FPS, on_black=False):
+    """Per frame: is anything on it as bright as a title? Read larger than the rest: small credits on black vanish at 64 x 36.
+    on_black: and is the rest of the frame black?"""
+    return np.array([(f >= LETTERING).sum() >= 3 and not (on_black and np.percentile(f, 90) >= 28)
+                     for f in media.frames(path, start, length, fps, 160, 90, gray=True, bars=True)], dtype=bool)
+
+
+def after_cards(lit, others, ref, end):
+    """(last frame of the opening, first frame that must not be skipped) inside a black stretch that ends at `end`.
+
+    The name of the episode on black belongs to the opening: the neighbours show a card at the same moment. Lettering that only
+    this episode has ("July 1945") belongs to the story, and so does whatever comes after the first card."""
+    hit = np.nonzero(lit[:end])[0]
+    groups = [g for g in np.split(hit, np.nonzero(np.diff(hit) > 1.5 * FPS)[0] + 1) if len(g) and g[-1] > ref]
+    if not groups:
+        return ref, end
+    first = groups[0]
+    votes = sum(o[first[0]:first[-1] + 1].mean() >= 0.5 for o in others if len(o) > first[0])
+    if first[0] > ref and votes < max(2, len(others) / 2):
+        return ref, int(first[0])
+    return int(first[-1]), int(groups[1][0]) if len(groups) > 1 else end
 
 
 def events(f):
@@ -27,16 +52,17 @@ def events(f):
     return cuts, [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2]) if b - a >= 3]
 
 
-def opening_edge(path, t, kind, duration, exact=False):
+def opening_edge(path, t, kind, duration, exact=False, pairs=()):
     """Edge of the opening. t: where the sound shared with the other episodes starts or ends. Return (time, reason).
 
     A black gap that touches the shared sound belongs to the opening, so the marker sits where the story stops (or comes back).
     Without one it is the nearest hard cut. The search is short on the story side: a marker inside the story is the worse mistake.
-    exact: t comes from the shared picture and is already right to a fraction of a second."""
+    exact: t comes from the shared picture and is already right to a fraction of a second.
+    pairs: (file, shift) of the neighbours, to tell the name of the episode from lettering in the story."""
     plain = "picture" if exact else "audio"
     if kind == "start" and t < 2.7:
         return 0.0, "file start"
-    before, after = (7.0, 3.0) if kind == "start" else (3.0, 9.0)
+    before, after = (7.0, 3.0) if kind == "start" else (3.0, 16.0)
     lo = max(0.0, t - before)
     f = frames(path, lo, min(duration, t + after) - lo)
     if len(f) < FPS:
@@ -45,6 +71,11 @@ def opening_edge(path, t, kind, duration, exact=False):
     ref = (t - lo) * FPS
     reach = (-0.7, 0.7) if exact else (-3.0, 2.5) if kind == "start" else (-2.5, 4.5)
     level = np.percentile(f.reshape(len(f), -1), 98, axis=1)
+    lit, others = np.zeros(0, dtype=bool), []
+    if kind == "end" and blacks:
+        length = min(duration, t + after) - lo
+        lit = lettered(path, lo, length)
+        others = [lettered(p, lo + shift, length, on_black=True) for p, shift in pairs if lo + shift >= 0]
     near = []
     for a, b in blacks:
         # A dark scene is not black: keep only the part around the darkest frame, on the side of the story.
@@ -59,7 +90,10 @@ def opening_edge(path, t, kind, duration, exact=False):
             off = (b - ref) / FPS
         else:
             off = (a - ref) / FPS
-        other = a if kind == "start" else b
+        other = a
+        if kind == "end":                      # the name of the episode on black still belongs to the opening
+            done, stop = after_cards(lit, others, max(a, ref), b)
+            other = min(b, stop, int(done) + LONG_BLACK)
         if reach[0] <= off <= reach[1] and (0 < other < len(f) or (kind == "start" and lo == 0)):
             near.append((abs(off), other))
     if near:

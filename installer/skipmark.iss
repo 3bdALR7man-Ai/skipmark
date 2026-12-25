@@ -92,6 +92,13 @@ en.NotAnswering=Note: the engine has not answered yet. If the status page does n
 ar.Restart=باقي خطوة: أعد تشغيل Emby أو Jellyfin عشان تطلع الإضافة، وبعدها فعّلها من إعداداتها.
 en.Restart=One step left: restart Emby or Jellyfin so the plugin appears, then turn it on in its settings.
 
+ar.NotOurs=هالمجلد فيه ملفات ثانية باسم python أو engine. اختر مجلد فاضي عشان ما نلمس ملفاتك.
+en.NotOurs=This folder already holds other files named python or engine. Choose an empty folder so your files stay untouched.
+
+[InstallDelete]
+; an update with the option switched off must not leave the old shortcut behind
+Type: files; Name: "{autostartup}\SkipMark.lnk"; Tasks: not autostart
+
 [Tasks]
 Name: "endfirst"; Description: "{cm:EndFirst}"; GroupDescription: "{cm:EndGroup}"; Flags: exclusive
 Name: "endplex"; Description: "{cm:EndPlex}"; GroupDescription: "{cm:EndGroup}"; Flags: exclusive unchecked
@@ -253,23 +260,13 @@ begin
     end;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+{ Empty when the model is there, otherwise the message for the user. }
+function FetchModel: String;
 var
-  Code, Attempt: Integer;
+  Attempt: Integer;
   Done: Boolean;
 begin
   Result := '';
-  { an older copy may be running from this folder }
-  if FileExists(ExpandConstant('{app}\python\python.exe')) then
-    Exec(ExpandConstant('{app}\python\python.exe'), ExpandConstant('"{app}\engine\server.py" --stop'), '',
-      SW_HIDE, ewWaitUntilTerminated, Code);
-  { whatever still answers was started from another folder and would keep the port, so the new engine could not start }
-  while ShouldStart and EngineAnswers do
-    if SuppressibleMsgBox(CustomMessage('OtherEngine'), mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
-    begin
-      Result := CustomMessage('OtherEngineStop');
-      Exit;
-    end;
   if ModelReady then
     Exit;
   { the public server is sometimes busy (503): try a few times before giving up }
@@ -298,6 +295,35 @@ begin
   end;
   if not Done then
     Result := CustomMessage('ModelFailed');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  { removing SkipMark later deletes these two folders, so they must be ours }
+  if not FileExists(ExpandConstant('{app}\unins000.exe')) and
+    (DirExists(ExpandConstant('{app}\python')) or DirExists(ExpandConstant('{app}\engine'))) then
+  begin
+    Result := CustomMessage('NotOurs');
+    Exit;
+  end;
+  { first the download, so a failed one leaves the running engine alone }
+  Result := FetchModel;
+  if Result <> '' then
+    Exit;
+  { an older copy may be running from this folder }
+  if FileExists(ExpandConstant('{app}\python\python.exe')) then
+    Exec(ExpandConstant('{app}\python\python.exe'), ExpandConstant('"{app}\engine\server.py" --stop'), '',
+      SW_HIDE, ewWaitUntilTerminated, Code);
+  { whatever still answers was started from another folder and would keep the port, so the new engine could not start }
+  while ShouldStart and EngineAnswers do
+    if SuppressibleMsgBox(CustomMessage('OtherEngine'), mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+    begin
+      Result := CustomMessage('OtherEngineStop');
+      Exit;
+    end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
