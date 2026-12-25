@@ -12,8 +12,11 @@ function Health { try { Invoke-RestMethod http://127.0.0.1:8765/health -TimeoutS
 
 $app = "$env:RUNNER_TEMP\SkipMark"
 $log = "$env:RUNNER_TEMP\setup.log"
-$p = Start-Process $Setup -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LANG=ar",
+# not -Wait: that would also wait for the engine, which setup leaves running
+$p = Start-Process $Setup -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LANG=ar",
     "/TASKS=endfirst,emby,jellyfin,autostart", "/DIR=$app", "/LOG=$log"
+$null = $p.Handle                          # keeps the exit code readable
+if (-not $p.WaitForExit(300000)) { Get-Content $log -Tail 40; throw "setup did not finish in 5 minutes" }
 if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "setup exit code $($p.ExitCode)" }
 
 $startup = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\SkipMark.lnk"
