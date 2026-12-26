@@ -360,8 +360,30 @@ class SideBySide(unittest.TestCase):
         def frames(*a):
             raise RuntimeError("the video cannot be read, the file may be damaged")
             yield
-        with mock.patch.object(credits.media, "frames", frames), self.assertRaisesRegex(RuntimeError, "damaged"):
-            credits.Tape("x.mkv", 100.0, None).fetch(0, 100)
+        with mock.patch.object(credits.media, "frames", frames):
+            tape = credits.Tape("x.mkv", 100.0, None)
+            tape.fetch(0, 100)
+            self.assertEqual(tape.data, {})                                  # nothing is made up
+            with self.assertRaisesRegex(RuntimeError, "damaged"):
+                credits.first_scene(tape, 0, 100, 100.0)
+
+    def test_a_chunk_nobody_needs_may_fail(self):
+        def frames(path, start, length, fps, w, h):
+            """The chunk before 80 delivers second 80 as well, so the chunk that begins there is never needed."""
+            if start >= 79:
+                raise RuntimeError("the video cannot be read, the file may be damaged")
+            for k in range(int(length) + 1):
+                yield np.full((h, w, 3), int(start) + k, np.uint8)
+        with mock.patch.object(credits.media, "frames", frames), \
+                mock.patch.object(credits, "text_map", lambda f: np.full((2, 2), f[0, 0, 0] % 2 == 1)):
+            slow, fast = (credits.Tape("x.mkv", 200.0, np.zeros((2, 2), bool)) for _ in range(2))
+            for t in range(20, 81):
+                slow.at(t)
+            fast.fetch(20, 81)
+            self.assertEqual(fast.data, slow.data)
+            self.assertIn(80, fast.data)
+            with self.assertRaisesRegex(RuntimeError, "damaged"):
+                fast.at(81)
 
 
 class LastSeconds(unittest.TestCase):

@@ -95,10 +95,16 @@ class Tape:
 
     def fetch(self, lo, hi):
         """Read a long stretch side by side: the same chunks at() would read one after the other, kept in the same order.
-        A chunk can deliver one second too many, and then the earlier chunk counts, so the readings are the same."""
+        A chunk can deliver one second too many, and then the earlier chunk counts, so the readings are the same.
+        A chunk that fails here is left to at(), which reads it again only when it is really needed."""
+        def attempt(block):
+            try:
+                return self.read(block, block + CHUNK)
+            except Exception:
+                return {}
         blocks = sorted({t // CHUNK * CHUNK for t in range(int(lo), int(hi)) if t not in self.data and 0 <= t < self.dur})
         with ThreadPoolExecutor(4) as pool:
-            for got in list(pool.map(lambda block: self.read(block, block + CHUNK), blocks)):
+            for got in list(pool.map(attempt, blocks)):
                 for t, reading in got.items():
                     self.data.setdefault(t, reading)
 
