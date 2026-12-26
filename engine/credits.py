@@ -96,15 +96,21 @@ class Tape:
     def fetch(self, lo, hi):
         """Read a long stretch side by side: the same chunks at() would read one after the other, kept in the same order.
         A chunk can deliver one second too many, and then the earlier chunk counts, so the readings are the same.
-        A chunk that fails here is left to at(), which reads it again only when it is really needed."""
+        After a chunk that fails nothing more is started, and everything from there on is left to at(): it reads one chunk after
+        the other, only what is really needed, and reports the fault. So a damaged file or a lost drive is not tried chunk by chunk."""
+        failed = []
+
         def attempt(block):
             try:
-                return self.read(block, block + CHUNK)
+                return None if failed else self.read(block, block + CHUNK)
             except Exception:
-                return {}
+                failed.append(block)
+                return None
         blocks = sorted({t // CHUNK * CHUNK for t in range(int(lo), int(hi)) if t not in self.data and 0 <= t < self.dur})
         with ThreadPoolExecutor(4) as pool:
             for got in list(pool.map(attempt, blocks)):
+                if got is None:
+                    break
                 for t, reading in got.items():
                     self.data.setdefault(t, reading)
 

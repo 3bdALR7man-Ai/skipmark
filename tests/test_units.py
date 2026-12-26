@@ -380,10 +380,44 @@ class SideBySide(unittest.TestCase):
             for t in range(20, 81):
                 slow.at(t)
             fast.fetch(20, 81)
+            for t in range(20, 81):
+                fast.at(t)
             self.assertEqual(fast.data, slow.data)
             self.assertIn(80, fast.data)
             with self.assertRaisesRegex(RuntimeError, "damaged"):
                 fast.at(81)
+
+    def test_a_lost_drive_is_reported_after_a_few_readings(self):
+        calls = []
+
+        def frames(path, start, *a):
+            calls.append(start)
+            raise RuntimeError("reading the video took too long")
+            yield
+        with mock.patch.object(credits.media, "frames", frames), self.assertRaisesRegex(RuntimeError, "too long"):
+            credits.first_scene(credits.Tape("x.mkv", 6000.0, None), 5000, 5800, 6000.0)
+        self.assertLessEqual(len(calls), 5)                                  # one per worker and the one that reports it
+
+    def test_after_a_failure_the_rest_is_read_like_before(self):
+        def frames(path, start, length, fps, w, h):
+            """The first try of the chunk at 60 fails. Every chunk delivers one second too many, which looks different."""
+            if start == 59 and not tried:
+                tried.append(start)
+                raise RuntimeError("reading the video took too long")
+            for k in range(int(length) + 1):
+                yield np.full((h, w, 3), int(start) + k + (50 if k == int(length) else 0), np.uint8)
+        with mock.patch.object(credits.media, "frames", frames), \
+                mock.patch.object(credits, "text_map", lambda f: np.full((2, 2), f[0, 0, 0] % 2 == 1)):
+            slow, fast = (credits.Tape("x.mkv", 200.0, np.zeros((2, 2), bool)) for _ in range(2))
+            tried = [0]                                                      # nothing fails for the slow one
+            for t in range(20, 160):
+                slow.at(t)
+            tried = []
+            fast.fetch(20, 160)
+            for t in range(20, 160):
+                fast.at(t)
+            self.assertEqual(tried, [59])
+            self.assertEqual(fast.data, slow.data)
 
 
 class LastSeconds(unittest.TestCase):
