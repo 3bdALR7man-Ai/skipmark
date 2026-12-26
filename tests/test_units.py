@@ -1,5 +1,8 @@
 """Fast checks without video files or the text model. Run: python -m unittest discover -s tests"""
 import argparse
+import contextlib
+import hashlib
+import io
 import os
 import sys
 import tempfile
@@ -10,6 +13,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
 import credits  # noqa: E402
+import get_model  # noqa: E402
 import intro  # noqa: E402
 import plex_credits  # noqa: E402
 import refine  # noqa: E402
@@ -671,6 +675,44 @@ class Service(unittest.TestCase):
         self.assertEqual(server.local_path("/films/x.mkv", maps), "G:/movie/x.mkv")
         with self.assertRaises(argparse.ArgumentTypeError):
             server.mapping("/media")
+
+
+class Model(unittest.TestCase):
+    def fetch(self, *answers):
+        """answers: what the servers give one after the other, an error or the content. Returns exit code, addresses asked, file content."""
+        asked, left = [], iter(answers)
+
+        def urlopen(url, timeout):
+            asked.append(url)
+            got = next(left)
+            if isinstance(got, Exception):
+                raise got
+            return io.BytesIO(got)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "model.pb")
+            with mock.patch.multiple(get_model, MODEL=path, SHA256=hashlib.sha256(b"right").hexdigest()), \
+                    mock.patch.object(get_model.urllib.request, "urlopen", urlopen), mock.patch.object(get_model.time, "sleep"), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = get_model.main()
+            content = None
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    content = f.read()
+            return code, asked, content
+
+    def test_a_busy_or_wrong_server_gives_way_to_the_other(self):
+        one, two = get_model.URLS
+        self.assertEqual(self.fetch(b"right"), (0, [one], b"right"))
+        self.assertEqual(self.fetch(OSError("503"), b"right"), (0, [one, two], b"right"))
+        self.assertEqual(self.fetch(b"wrong", b"right"), (0, [one, two], b"right"))
+        self.assertEqual(self.fetch(*[OSError("503")] * 6), (1, [one, two] * 3, None))
+        self.assertEqual(self.fetch(*[b"wrong"] * 6), (1, [one, two] * 3, None))
+
+    def test_setup_uses_the_same_servers_and_fingerprint(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "installer", "skipmark.iss"), encoding="utf-8-sig") as f:
+            script = f.read()
+        for value in (*get_model.URLS, get_model.SHA256):
+            self.assertIn('"%s"' % value, script)
 
 
 class Edl(unittest.TestCase):

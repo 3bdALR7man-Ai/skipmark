@@ -12,6 +12,8 @@
 #ifndef ModelUrl
   #define ModelUrl "https://raw.githubusercontent.com/oyyd/frozen_east_text_detection.pb/master/frozen_east_text_detection.pb"
 #endif
+; the same file on a second server, for when the first one is busy
+#define ModelUrl2 "https://huggingface.co/aglaia-models/east-text-detection/resolve/cff903006557e88b3b556217b95ef31726015557/frozen_east_text_detection.pb"
 #define ModelSha "9b486f3c3eee77b4c8cc91a83892c37026cca7d29b79bf3b93772ccd2db58454"
 #define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1E3B0C-52B7-4C0E-9C39-7A4B1D0E8F25}_is1"
 #define Site "https://github.com/3bdALR7man-Ai/skipmark"
@@ -270,24 +272,27 @@ begin
   Result := '';
   if ModelReady then
     Exit;
-  { the public server is sometimes busy (503): try a few times before giving up }
+  { a public server is sometimes busy (503): take the two in turns, a few times, before giving up }
   Done := False;
   Attempt := 1;
   Download.Show;
   try
-    while not Done and (Attempt <= 5) do
+    while not Done and (Attempt <= 6) do
     begin
       Download.Clear;
-      Download.Add('{#ModelUrl}', 'east_public.pb', '{#ModelSha}');
+      if Attempt mod 2 = 1 then
+        Download.Add('{#ModelUrl}', 'east_public.pb', '{#ModelSha}')
+      else
+        Download.Add('{#ModelUrl2}', 'east_public.pb', '{#ModelSha}');
       try
         Download.Download;
         Done := True;
       except
         Log(Format('model, attempt %d: %s', [Attempt, GetExceptionMessage]));
         if Download.AbortedByUser then
-          Attempt := 5
-        else if Attempt < 5 then
-          Sleep(Attempt * 3000);
+          Attempt := 6
+        else if Attempt < 6 then
+          Sleep(Attempt * 2000);
       end;
       Attempt := Attempt + 1;
     end;

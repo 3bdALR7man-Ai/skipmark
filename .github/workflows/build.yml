@@ -42,6 +42,21 @@ jobs:
           name: plugins
           path: out/plugins
       - run: python installer/build.py --version 0.4.0 --plugins out/plugins
+      - name: Setup goes on with the second server when the first one fails
+        shell: pwsh
+        run: |
+          & out/inno/tools/ISCC.exe /Qp /DAppVer=0.4.0 "/DPayload=$PWD/out/payload" "/DModelUrl=https://raw.githubusercontent.com/${{ github.repository }}/main/no-such-file" "/O$PWD/out/busy" installer/skipmark.iss
+          if ($LASTEXITCODE) { throw "the test setup was not built" }
+          $app = "$env:RUNNER_TEMP\Busy"; $log = "$env:RUNNER_TEMP\busy.log"
+          $p = Start-Process out/busy/SkipMark-Setup.exe -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/TASKS=endfirst", "/DIR=$app", "/LOG=$log"
+          $null = $p.Handle
+          if (-not $p.WaitForExit(300000)) { Get-Content $log -Tail 40; throw "setup did not finish in 5 minutes" }
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "setup exit code $($p.ExitCode)" }
+          if (-not (Select-String -Quiet "model, attempt 1" $log)) { throw "the first server was not tried" }
+          if (-not (Test-Path "$app\engine\east_public.pb")) { throw "the model is missing" }
+          "ok    the second server gave the model"
+          Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          foreach ($i in 1..30) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }
       - name: Install, use and remove it on a clean computer
         shell: pwsh
         run: ./installer/test_setup.ps1 out/SkipMark-Setup.exe

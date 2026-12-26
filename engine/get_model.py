@@ -1,11 +1,14 @@
 """Download the public EAST text-detection model once (97 MB) and check its fingerprint."""
 import hashlib
+import http.client
 import os
 import sys
 import time
 import urllib.request
 
-URL = "https://raw.githubusercontent.com/oyyd/frozen_east_text_detection.pb/master/frozen_east_text_detection.pb"
+# The same file on two servers, taken in turns. installer/skipmark.iss holds the same two addresses.
+URLS = ("https://raw.githubusercontent.com/oyyd/frozen_east_text_detection.pb/master/frozen_east_text_detection.pb",
+        "https://huggingface.co/aglaia-models/east-text-detection/resolve/cff903006557e88b3b556217b95ef31726015557/frozen_east_text_detection.pb")
 SHA256 = "9b486f3c3eee77b4c8cc91a83892c37026cca7d29b79bf3b93772ccd2db58454"
 MODEL = os.environ.get("EAST_MODEL") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "east_public.pb")
 
@@ -24,24 +27,23 @@ def main():
         return 0
     part = MODEL + ".part"
     print("model: downloading 97 MB ...", flush=True)
-    for attempt in range(1, 6):               # the public server is sometimes busy
+    for attempt in range(1, 7):               # a public server is sometimes busy
         try:
-            with urllib.request.urlopen(URL, timeout=60) as r, open(part, "wb") as f:
+            with urllib.request.urlopen(URLS[(attempt - 1) % len(URLS)], timeout=60) as r, open(part, "wb") as f:
                 for block in iter(lambda: r.read(1 << 20), b""):
                     f.write(block)
-            break
-        except OSError as exc:
-            print(f"model: attempt {attempt} failed: {exc}", file=sys.stderr, flush=True)
-            if attempt == 5:
-                return 1
-            time.sleep(3 * attempt)
-    if digest(part) != SHA256:
-        os.remove(part)
-        print("model: wrong fingerprint, file discarded", file=sys.stderr)
-        return 1
-    os.replace(part, MODEL)
-    print("model: ready")
-    return 0
+            if digest(part) == SHA256:
+                os.replace(part, MODEL)
+                print("model: ready")
+                return 0
+            os.remove(part)
+            problem = "wrong fingerprint, file discarded"
+        except (OSError, http.client.HTTPException) as exc:
+            problem = exc
+        print(f"model: attempt {attempt} failed: {problem}", file=sys.stderr, flush=True)
+        if attempt < 6:
+            time.sleep(2 * attempt)
+    return 1
 
 
 if __name__ == "__main__":
