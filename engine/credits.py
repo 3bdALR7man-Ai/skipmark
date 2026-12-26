@@ -69,24 +69,38 @@ class Tape:
     def __init__(self, path, dur, logo):
         self.path, self.dur, self.logo, self.data = path, dur, logo, {}
 
-    def load(self, lo, hi):
+    def read(self, lo, hi):
+        """{second: reading} for the seconds that are not known yet."""
         lo, hi = max(0, int(lo)), int(min(hi, self.dur))
+        got, before = {}, None
         if all(t in self.data for t in range(lo, hi)):
-            return
-        before = None
+            return got
         for k, f in enumerate(media.frames(self.path, max(0, lo - 1), hi - max(0, lo - 1), 1, W, H)):
             t = max(0, lo - 1) + k
             small = cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
             if t >= lo and t not in self.data:
                 jump = 0.0 if before is None else float(np.abs(small - before).mean())
-                self.data[t] = (int((text_map(f) & ~self.logo).sum()), entropy(f), jump)
+                got[t] = (int((text_map(f) & ~self.logo).sum()), entropy(f), jump)
             before = small
+        return got
+
+    def load(self, lo, hi):
+        self.data.update(self.read(lo, hi))
 
     def at(self, t):
         if t not in self.data and 0 <= t < self.dur:
             block = t // CHUNK * CHUNK
             self.load(block, block + CHUNK)
         return self.data.get(t, (0, 1.0, 0.0))
+
+    def fetch(self, lo, hi):
+        """Read a long stretch side by side: the same chunks at() would read one after the other, kept in the same order.
+        A chunk can deliver one second too many, and then the earlier chunk counts, so the readings are the same."""
+        blocks = sorted({t // CHUNK * CHUNK for t in range(int(lo), int(hi)) if t not in self.data and 0 <= t < self.dur})
+        with ThreadPoolExecutor(4) as pool:
+            for got in list(pool.map(lambda block: self.read(block, block + CHUNK), blocks)):
+                for t, reading in got.items():
+                    self.data.setdefault(t, reading)
 
 
 def walk_back(path, start):
@@ -275,6 +289,7 @@ def first_scene(tape, start, end, dur, weak=1, least=6):
         while end - 1 > start and tape.at(end - 1)[0] < FAINT and tape.at(end - 1)[1] <= BLACK_ENT:
             end -= 1
     span = range(int(start), int(end))
+    tape.fetch(span.start, span.stop)                  # all of it is needed in the next line
     text = max((t for t in span if tape.at(t)[0] >= FAINT), default=-1)
     begin, run = span.start, 0
     for t in span:                                     # a picture before the first name is its background; plain cards may be unreadable names

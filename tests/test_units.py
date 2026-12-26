@@ -6,6 +6,7 @@ import io
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -155,6 +156,9 @@ class MusicAndCards(unittest.TestCase):
             data = dict.fromkeys(range(990, 1000))
 
             def __init__(self, *a):
+                pass
+
+            def fetch(self, lo, hi):
                 pass
 
             def at(self, t):
@@ -333,10 +337,40 @@ class MusicAndCards(unittest.TestCase):
             self.assertEqual(self.answer(plain, [], [(930.0, 1000.0)])["end"], 983.0)
 
 
+class SideBySide(unittest.TestCase):
+    def test_a_long_stretch_gives_the_same_readings_as_one_second_after_the_other(self):
+        def frames(path, start, length, fps, w, h):
+            """Every chunk delivers one second too many, and that one looks different from the real one. Later chunks answer first."""
+            time.sleep(max(0.0, (200 - start) / 4000))
+            n = int(length)
+            for k in range(n + 1):
+                yield np.full((h, w, 3), (int(start) + k) % 200 + (50 if k == n else 0), np.uint8)
+        with mock.patch.object(credits.media, "frames", frames), \
+                mock.patch.object(credits, "text_map", lambda f: np.full((2, 2), f[0, 0, 0] % 2 == 1)):
+            slow, fast = (credits.Tape("x.mkv", 190.5, np.zeros((2, 2), bool)) for _ in range(2))
+            for tape in (slow, fast):
+                tape.at(189)                                                 # the end of the file is read first
+            for t in range(33, 190):
+                slow.at(t)
+            fast.fetch(33, 190)
+            self.assertEqual(fast.data, slow.data)
+            self.assertEqual(sorted(fast.data)[0], 20)
+
+    def test_a_reading_that_fails_is_not_swallowed(self):
+        def frames(*a):
+            raise RuntimeError("the video cannot be read, the file may be damaged")
+            yield
+        with mock.patch.object(credits.media, "frames", frames), self.assertRaisesRegex(RuntimeError, "damaged"):
+            credits.Tape("x.mkv", 100.0, None).fetch(0, 100)
+
+
 class LastSeconds(unittest.TestCase):
     def tape(self, story_from):
         class T:
             data = {t: 0 for t in range(960, 1000)}
+
+            def fetch(self, lo, hi):
+                pass
 
             def at(self, t):
                 return (0, 0.8, 0.0) if t >= story_from else (credits.CARD, 0.2, 0.0)

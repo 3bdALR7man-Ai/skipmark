@@ -41,11 +41,11 @@ jobs:
         with:
           name: plugins
           path: out/plugins
-      - run: python installer/build.py --version 0.4.0 --plugins out/plugins
+      - run: python installer/build.py --version 0.4.1 --plugins out/plugins
       - name: Setup goes on with the second server when the first one fails
         shell: pwsh
         run: |
-          & out/inno/tools/ISCC.exe /Qp /DAppVer=0.4.0 "/DPayload=$PWD/out/payload" "/DModelUrl=https://raw.githubusercontent.com/${{ github.repository }}/main/no-such-file" "/O$PWD/out/busy" installer/skipmark.iss
+          & out/inno/tools/ISCC.exe /Qp /DAppVer=0.4.1 "/DPayload=$PWD/out/payload" "/DModelUrl=https://raw.githubusercontent.com/${{ github.repository }}/main/no-such-file" "/O$PWD/out/busy" installer/skipmark.iss
           if ($LASTEXITCODE) { throw "the test setup was not built" }
           $app = "$env:RUNNER_TEMP\Busy"; $log = "$env:RUNNER_TEMP\busy.log"
           $p = Start-Process out/busy/SkipMark-Setup.exe -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/TASKS=endfirst", "/DIR=$app", "/LOG=$log"
