@@ -97,18 +97,18 @@ namespace SkipMark.Emby
             "يعلّم بداية المقدمة ونهايتها. يحتاج ثلاث حلقات من الموسم على الأقل.")]
         public bool Intros { get; set; } = true;
 
-        [Title("End credits", "التتر")]
+        [Title("End credits", "تتر النهاية")]
         [Help("Marks where the end credits begin.", "يعلّم وين يبدأ تتر النهاية.")]
         public bool Credits { get; set; } = true;
 
-        [Title("Movies too", "الأفلام بعد")]
+        [Title("Movies too", "الأفلام أيضًا")]
         [Help("End credits only. A movie has no opening to compare.", "التتر بس، لأن الفيلم ما عنده حلقات نقارن معها.")]
         public bool Movies { get; set; } = false;
 
         [Browsable(false)]
         public List<EditorSelectOption> SeriesList { get; set; }
 
-        [Title("Which series", "أي مسلسل")]
+        [Title("Which series", "اختر المسلسل")]
         [Help("Try one series first, then switch to the whole library.", "جرّب على مسلسل واحد أول، وبعدها حوّل على كل المكتبة.")]
         [SelectItemsSource(nameof(SeriesList))]
         public string OnlySeries { get; set; } = "";
