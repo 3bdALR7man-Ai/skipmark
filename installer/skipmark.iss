@@ -55,6 +55,10 @@ WizardSmallImageFile=art\small.bmp
 Name: "ar"; MessagesFile: "compiler:Languages\Arabic.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+ar.SelectTasksLabel2=اختر اللي تبيه مع تثبيت [name]، وبعدها اضغط التالي.
+ar.ClickFinish=اضغط إنهاء للخروج من التثبيت.
+
 [CustomMessages]
 ar.EndGroup=وين تنحط علامة النهاية؟
 en.EndGroup=Where should the end marker go?
