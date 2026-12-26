@@ -256,11 +256,31 @@ class MusicAndCards(unittest.TestCase):
                 self.assertEqual(got["start"], float(clear[0]))
                 self.assertGreaterEqual(got["end"], 988.0)                   # at most the last seconds are left out
 
+    WEAK = ((credits.FAINT, 0.9, 0.0), (credits.CARD - 1, 0.9, 0.0), (credits.CARD + 10, 0.9, 0.0), (0, 0.3, 0.0))
+
     def test_a_pause_near_the_end_of_the_names(self):
-        for weak in ((credits.FAINT, 0.9, 0.0), (credits.CARD - 1, 0.9, 0.0), (credits.CARD + 10, 0.9, 0.0), (0, 0.3, 0.0)):
-            for begin in (930, 980):
+        """It looks the same as a last scene before a logo, so the marker stops there. Its start stays, and so does a short marker."""
+        for weak in self.WEAK:
+            for begin, end in ((930, 986), (980, 1000)):
                 got = self.answer({**{t: self.TEXT for t in [*range(begin, 986), *range(993, 1000)]}, 989: weak}, [], [(float(begin), 1000.0)])
-                self.assertEqual((got["start"], got["end"]), (float(begin), 1000.0))
+                self.assertEqual((got["start"], got["end"]), (float(begin), float(end)))
+            for begin, pause, at, again in ((982, 984, 986, 992), (980, 982, 986, 992), (980, 984, 988, 993)):
+                got = self.answer({**{t: self.TEXT for t in [*range(begin, pause), *range(again, 1000)]}, at: weak}, [], [(float(begin), 1000.0)])
+                self.assertEqual(got["start"], float(begin))
+
+    def test_no_second_of_a_last_scene_is_inside_the_marker(self):
+        """(first second of the scene, weak reading in it, first second of the logo)"""
+        cases = [(990, 993, 997), (988, 991, 995), (991, 994, 997), (984, 988, 992), (984, 988, 993), (983, 987, 991), (985, 990, 996),
+                 (994, 999, 1000), (995, 999, 1000), (996, 999, 1000), *((s, 993, 1000) for s in range(988, 993)),
+                 *((s, 997, 1000) for s in range(985, 997)), *((990, w, 997) for w in range(991, 996))]
+        for weak in self.WEAK:
+            for scene, at, logo in cases:
+                got = self.answer({**{t: self.TEXT for t in [*range(930, scene), *range(logo, 1000)]}, at: weak}, [], [(930.0, 1000.0)])
+                self.assertEqual((got["start"], got["end"]), (930.0, float(scene)), (weak, scene, at, logo))
+            moving = {**{t: self.TEXT for t in [*range(930, 985), *range(995, 998)]}, 989: weak}               # a logo that ends in motion
+            self.assertEqual(self.answer(moving, [], [(930.0, 1000.0)])["end"], 985.0)
+            plain = {**{t: self.TEXT for t in range(930, 983)}, 987: weak, **{t: (0, 0.3, 0.0) for t in range(991, 1000)}}      # one without text
+            self.assertEqual(self.answer(plain, [], [(930.0, 1000.0)])["end"], 983.0)
 
 
 class LastSeconds(unittest.TestCase):

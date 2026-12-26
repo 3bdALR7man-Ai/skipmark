@@ -62,7 +62,7 @@
 | المقدمات، التتر، الأفلام بعد | Openings, End credits, Movies too | وش يكتشف |
 | أي مسلسل | Which series | مسلسل واحد للتجربة، أو كل المكتبة |
 | احفظ العلامات في Emby | Save the markers in Emby | مطفي = تجربة، يكتب الأوقات في سجل الخادم بس |
-| استبدل العلامات الموجودة | Replace markers that are already there | مطفي = يعبّي الناقص بس. شغّال = يستبدل كل علامة تختلف عن نتيجته، وياخذ نسخة من القديم قبلها |
+| استبدل العلامات الموجودة | Replace markers that are already there | مطفي = يعبّي الناقص بس. شغّال = يستبدل كل علامة تبعد عن نتيجته نص ثانية أو أكثر، وياخذ نسخة من القديم قبلها |
 | ابدأ الفحص أول ما أحفظ | Start as soon as I save | لهالمرة بس |
 | عنوان المحرك | Engine address | لا تغيّره إلا إذا Emby في Docker |
 
@@ -163,7 +163,7 @@ venv\Scripts\python.exe engine\skipmark.py "H:\series\Show" --edl
 
 <div dir="rtl">
 
-خيار `--edl` يكتب ملف `.edl` جنب كل فيديو للمشغلات اللي تدعمه، مثل Kodi، وما يكتب فوق ملف موجود. كتابة الملف مجربة، بس ما جربناه داخل Kodi.
+خيار `--edl` يكتب ملف `.edl` جنب كل فيديو لقى فيه مقدمة أو تتر، للمشغلات اللي تدعمه مثل Kodi، وما يكتب فوق ملف موجود. كتابة الملف مجربة، بس ما جربناه داخل Kodi.
 
 ## الدقة
 
@@ -204,7 +204,7 @@ venv\Scripts\python.exe engine\skipmark.py "H:\series\Show" --edl
 - **تتر قصير أو كتابته صغيرة وزحمة:** ممكن ما يلقاه أو يطلع متأخر، مثل Plex.
 - **برامج المقابلات مع `--refine`:** ممكن يطلع التتر بدري إذا كان على الشاشة هاشتاق أو حسابات.
 - **مقدمة مدموجة بالمشهد أو قصيرة:** ممكن ما يلقاها.
-- **السرعة:** كشف التتر أخذ بالمتوسط 11.6 ثانية للحلقة على RTX 3080، و25.9 ثانية على المعالج i9-12900K (5 حلقات). مع المقدمة، أول حلقة من الموسم أخذت دقيقتين ونص لأنه يسمع الحلقات المجاورة، واللي بعدها من 18 إلى 30 ثانية. مقارنة الصوت تشتغل على المعالج. النتائج تنحفظ وما تنعاد.
+- **السرعة:** على RTX 3080، ومع وضع «أول ما تخلص القصة» والمقدمة، أول حلقة من الموسم أخذت أقل من دقيقتين لأنه يسمع الحلقات المجاورة، واللي بعدها من 44 إلى 61 ثانية (5 حلقات من مسلسل واحد). وضع Plex أسرع لأنه ما يقارن النهاية مع الحلقات المجاورة. بدون كرت شاشة ياخذ وقت أطول. النتيجة تنحفظ، وما تنحسب من جديد إلا إذا تغيّر الملف أو الحلقات المجاورة أو الوضع، أو حدّثت البرنامج.
 - **الإصدارات:** مجرب على Emby 4.10.3 وJellyfin 12.4. إصدار ثاني ممكن يحتاج إعادة بناء.
 
 ## للمطورين
@@ -214,6 +214,7 @@ venv\Scripts\python.exe engine\skipmark.py "H:\series\Show" --edl
 ```bash
 dotnet build emby -c Release -o out/emby
 dotnet build jellyfin -c Release -o out/jellyfin
+mkdir -p out/plugins && cp out/emby/SkipMark.Emby.dll out/jellyfin/SkipMark.Jellyfin.dll out/plugins/
 python -m unittest discover -s tests -p "test_units.py"
 python tests/make_demo.py demo          # the invented season used in the pictures
 python installer/build.py --version 0.4.0 --plugins out/plugins   # Windows only, both DLLs in out/plugins

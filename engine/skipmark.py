@@ -23,7 +23,7 @@ from media import duration_of
 from refine import opening_edge
 from shared import black_until, opening_last, opening_pairs, opening_start, own_picture, same_opening
 
-VERSION = 19                   # part of the cache key: raise it when results can change
+VERSION = 20                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
