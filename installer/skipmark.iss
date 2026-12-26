@@ -277,7 +277,7 @@ begin
   Attempt := 1;
   Download.Show;
   try
-    while not Done and (Attempt <= 6) do
+    while not Done and (Attempt <= 8) do
     begin
       Download.Clear;
       if Attempt mod 2 = 1 then
@@ -290,8 +290,8 @@ begin
       except
         Log(Format('model, attempt %d: %s', [Attempt, GetExceptionMessage]));
         if Download.AbortedByUser then
-          Attempt := 6
-        else if Attempt < 6 then
+          Attempt := 8
+        else if Attempt < 8 then
           Sleep(Attempt * 2000);
       end;
       Attempt := Attempt + 1;

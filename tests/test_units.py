@@ -215,9 +215,10 @@ class MusicAndCards(unittest.TestCase):
 
     def test_a_weak_reading_inside_the_credits_is_no_scene(self):
         for cells in (credits.FAINT, credits.CARD + 10):
-            special = {**{t: self.TEXT for t in [*range(930, 950), *range(957, 1000)]}, 953: (cells, 0.9, 0.0)}
-            got = self.answer(special, [], [(930.0, 1000.0)])
-            self.assertEqual((got["start"], got["end"]), (930.0, 1000.0))
+            for again, end in ((955, 1000.0), (957, 950.0)):                 # from six seconds on it can be a scene, so the marker stops
+                special = {**{t: self.TEXT for t in [*range(930, 950), *range(again, 1000)]}, 953: (cells, 0.9, 0.0)}
+                got = self.answer(special, [], [(930.0, 1000.0)])
+                self.assertEqual((got["start"], got["end"]), (930.0, end))
 
     def test_the_first_detector_starts_late(self):
         got = self.answer({t: self.TEXT for t in [*range(930, 950), *range(956, 1000)]}, [], [(948.0, 1000.0)])
@@ -258,19 +259,41 @@ class MusicAndCards(unittest.TestCase):
                                  (range(930, 950), range(952, 1000, 4)), (range(930, 970), range(972, 1000, 4))):
                 got = self.answer({**{t: self.TEXT for t in clear}, **dict.fromkeys(faint, weak)}, [], [(float(clear[0]), 1000.0)])
                 self.assertEqual(got["start"], float(clear[0]))
-                self.assertGreaterEqual(got["end"], 988.0)                   # at most the last seconds are left out
+                self.assertGreaterEqual(got["end"], clear[-1] + 1.0)         # the clear names are always inside
 
     WEAK = ((credits.FAINT, 0.9, 0.0), (credits.CARD - 1, 0.9, 0.0), (credits.CARD + 10, 0.9, 0.0), (0, 0.3, 0.0))
 
     def test_a_pause_near_the_end_of_the_names(self):
-        """It looks the same as a last scene before a logo, so the marker stops there. Its start stays, and so does a short marker."""
+        """It looks the same as a last scene before a logo, so it stays outside the marker, which takes the longer card."""
         for weak in self.WEAK:
-            for begin, end in ((930, 986), (980, 1000)):
+            for begin, want in ((930, (930.0, 986.0)), (980, (993.0, 1000.0))):
                 got = self.answer({**{t: self.TEXT for t in [*range(begin, 986), *range(993, 1000)]}, 989: weak}, [], [(float(begin), 1000.0)])
-                self.assertEqual((got["start"], got["end"]), (float(begin), float(end)))
+                self.assertEqual((got["start"], got["end"]), want)
             for begin, pause, at, again in ((982, 984, 986, 992), (980, 982, 986, 992), (980, 984, 988, 993)):
                 got = self.answer({**{t: self.TEXT for t in [*range(begin, pause), *range(again, 1000)]}, at: weak}, [], [(float(begin), 1000.0)])
-                self.assertEqual(got["start"], float(begin))
+                self.assertEqual((got["start"], got["end"]), (float(again), 1000.0))
+
+    def test_no_scene_beside_a_short_card_or_between_names_is_inside_the_marker(self):
+        def names(*spans, **more):
+            return {**{t: self.TEXT for a, b in spans for t in range(a, b)}, **{int(k[1:]): v for k, v in more.items()}}
+        for weak in self.WEAK:
+            for special, segments, want in (
+                    (names((980, 986), (994, 1000), t990=weak), [(980.0, 1000.0)], (980.0, 986.0)),
+                    (names((972, 978), (984, 988), (996, 1000), t992=weak), [(972.0, 1000.0)], (972.0, 978.0)),
+                    (names((930, 970), (978, 1000), t974=weak), [(930.0, 1000.0)], (930.0, 970.0)),
+                    (names((930, 979), (987, 1000), t983=weak), [(930.0, 1000.0)], (930.0, 979.0)),
+                    (names((930, 989), t989=self.BLACK, t990=self.WEAK[0], t996=weak), [(930.0, 1000.0)], (930.0, 991.0))):
+                got = self.answer(special, [], segments)
+                self.assertEqual((got["start"], got["end"]), want)
+
+    def test_a_weak_reading_after_the_names_does_not_cost_the_marker(self):
+        music = [(960.0, 1000.0, 0.9)]
+        for weak in self.WEAK:
+            roll = {**{t: self.TEXT for t in [*range(960, 970), *range(974, 984), *range(988, 991)]}, 996: weak}
+            sign = {**{t: self.TEXT for t in range(900, 924)}, 930: self.CUT, 937: self.CUT}      # a text in the story before it
+            for special, segments in ((roll, []), ({**roll, **sign}, [(900.0, 922.0)])):
+                got = self.answer(special, music, segments)
+                self.assertEqual((got["start"], got["end"]), (960.0, 991.0))
 
     def test_no_second_of_a_last_scene_is_inside_the_marker(self):
         """(first second of the scene, weak reading in it, first second of the logo)"""
@@ -297,14 +320,14 @@ class LastSeconds(unittest.TestCase):
         return T()
 
     def test_a_scene_after_the_credits_is_not_skipped(self):
-        self.assertEqual(credits.real_end(self.tape(985), 900, 1000.0, 1000.0), 985.0)
-        self.assertEqual(credits.real_end(self.tape(2000), 900, 1000.0, 1000.0), 1000.0)      # credits to the very end
-        self.assertEqual(credits.real_end(self.tape(985), 900, 970.0, 1000.0), 970.0)         # the end was found already
-        self.assertEqual(credits.real_end(self.tape(955), 900, 1000.0, 1000.0), 955.0)        # a long last scene
+        self.assertEqual(credits.first_scene(self.tape(985), 900, 1000.0, 1000.0), 985.0)
+        self.assertIsNone(credits.first_scene(self.tape(2000), 900, 1000.0, 1000.0))          # credits to the very end
+        self.assertIsNone(credits.first_scene(self.tape(985), 900, 970.0, 1000.0))            # the end was found already
+        self.assertEqual(credits.first_scene(self.tape(955), 900, 1000.0, 1000.0), 955.0)     # a long last scene
         closing = self.tape(985)
         seen = closing.at
         closing.at = lambda t: (0, 0.0, 0.0) if t >= 998 else seen(t)
-        self.assertEqual(credits.real_end(closing, 900, 1000.0, 1000.0), 985.0)               # the file closes with black
+        self.assertEqual(credits.first_scene(closing, 900, 1000.0, 1000.0), 985.0)            # the file closes with black
 
     def test_the_longest_matching_folder_wins(self):
         maps = [("/media", "H:/series"), ("/media/private", "D:/private")]
@@ -705,8 +728,9 @@ class Model(unittest.TestCase):
         self.assertEqual(self.fetch(b"right"), (0, [one], b"right"))
         self.assertEqual(self.fetch(OSError("503"), b"right"), (0, [one, two], b"right"))
         self.assertEqual(self.fetch(b"wrong", b"right"), (0, [one, two], b"right"))
-        self.assertEqual(self.fetch(*[OSError("503")] * 6), (1, [one, two] * 3, None))
-        self.assertEqual(self.fetch(*[b"wrong"] * 6), (1, [one, two] * 3, None))
+        self.assertEqual(self.fetch(*[OSError("503")] * 6, b"right"), (0, [one, two] * 3 + [one], b"right"))
+        self.assertEqual(self.fetch(*[OSError("503")] * 8), (1, [one, two] * 4, None))
+        self.assertEqual(self.fetch(*[b"wrong"] * 8), (1, [one, two] * 4, None))
 
     def test_setup_uses_the_same_servers_and_fingerprint(self):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "installer", "skipmark.iss"), encoding="utf-8-sig") as f:

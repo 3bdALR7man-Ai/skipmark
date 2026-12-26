@@ -27,7 +27,7 @@ def main():
         return 0
     part = MODEL + ".part"
     print("model: downloading 97 MB ...", flush=True)
-    for attempt in range(1, 7):               # a public server is sometimes busy
+    for attempt in range(1, 9):               # a public server is sometimes busy
         try:
             with urllib.request.urlopen(URLS[(attempt - 1) % len(URLS)], timeout=60) as r, open(part, "wb") as f:
                 for block in iter(lambda: r.read(1 << 20), b""):
@@ -41,7 +41,7 @@ def main():
         except (OSError, http.client.HTTPException) as exc:
             problem = exc
         print(f"model: attempt {attempt} failed: {problem}", file=sys.stderr, flush=True)
-        if attempt < 6:
+        if attempt < 8:
             time.sleep(2 * attempt)
     return 1
 
