@@ -196,6 +196,11 @@ def own_picture(path, start, end):
     return end - start > 1 and int((lettered(path, start, end - start, FPS) == 2).sum()) >= FPS
 
 
+def black_until(path, start, end):
+    """No picture between the end of the music and `end`: the opening went out with the music and only black follows."""
+    return int((lettered(path, start + 0.3, end - start - 0.3, FPS) == 2).sum()) <= 1
+
+
 def same_opening(path, start, end, pairs):
     """Does the shared sound come with the same picture? Music that returns under a different scene in every episode is story."""
     half = min(end - start, 40.0) / 2

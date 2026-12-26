@@ -21,9 +21,9 @@ from credits import find_credits, refined_credits
 from intro import CACHE, LAG, STEP, NoSound, compare, consensus, exact_runs, fingerprint
 from media import duration_of
 from refine import opening_edge
-from shared import opening_last, opening_pairs, opening_start, own_picture, same_opening
+from shared import black_until, opening_last, opening_pairs, opening_start, own_picture, same_opening
 
-VERSION = 17                   # part of the cache key: raise it when results can change
+VERSION = 18                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -159,7 +159,7 @@ def find_intro(path, dur, a, others):
             t1, w1 = t2, "shared " + w2
     elif seen is not None and t1 > seen + 0.7 and own_picture(path, seen, t1):
         # The music goes on over the first scene, or the opening has a last shot of its own. The second one ends with the music.
-        clear = w1 in ("cut", "black") and abs(t1 - e) <= 0.7
+        clear = w1 in ("cut", "black") and (abs(t1 - e) <= 0.7 or (w1 == "black" and t1 > e and black_until(path, e, t1)))
         t2, w2 = opening_edge(path, seen, "end", dur, exact=True, pairs=pairs)
         if t2 - t0 >= 12 and (seen >= e - 10 or not clear):
             t1, w1 = t2, "own picture " + w2

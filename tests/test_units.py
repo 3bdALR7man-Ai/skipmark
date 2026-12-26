@@ -235,6 +235,13 @@ class MusicAndCards(unittest.TestCase):
         special = {t: self.TEXT for t in [*range(930, 985), 998, 999]}
         self.assertEqual(self.answer(special, [], [(930.0, 1000.0)])["end"], 985.0)
 
+    def test_one_weak_reading_does_not_hide_the_last_scene(self):
+        for weak in ((credits.FAINT, 0.9, 0.0), (0, 0.3, 0.0)):              # a flicker of text, a dim picture
+            got = self.answer({**{t: self.TEXT for t in range(930, 992)}, 996: weak}, [], [(930.0, 1000.0)])
+            self.assertEqual((got["start"], got["end"]), (930.0, 992.0))
+            got = self.answer({**{t: self.TEXT for t in [*range(930, 985), *range(996, 1000)]}, 990: weak}, [], [(930.0, 1000.0)])      # a logo after it
+            self.assertEqual((got["start"], got["end"]), (930.0, 985.0))
+
 
 class LastSeconds(unittest.TestCase):
     def tape(self, story_from):
@@ -426,14 +433,14 @@ class SharedPicture(unittest.TestCase):
             for k in range(int(round(length * fps))):
                 t = start + k / fps + 1e-6
                 me = path == "x.mkv"
-                if begin <= t < {"early story": 99, "short black": 99, "own shot": 96, "music over story": 96, "long music over story": 92, "short opening": 95, "short opening into story": 95}.get(kind, 100):
+                if begin <= t < {"early story": 99, "short black": 99, "own shot": 96, "music over story": 96, "long music over story": 92, "short opening": 95, "short opening into story": 95, "short opening into black": 95}.get(kind, 100):
                     seed = int(t * 2)
                 elif (kind == "early story" and 99 <= t < 104) or (kind == "short opening into story" and t >= 95) or (kind == "short black" and t >= 99 and not (me and 101 <= t < 102)):
                     seed = zlib.crc32(path.encode())
                 elif (kind == "common again" and 104 <= t < 108) or (kind == "own shot" and 101 <= t < 108):
                     seed = int(t * 2)
                 elif (kind in dates and 100 <= t < dates[kind][2]) or (kind in ("late black", "early story") and me and 104 <= t < 110) \
-                        or (kind == "short black" and me and 101 <= t < 102) or (kind in ("name and date", "name touching date") and 100 <= t < 110):
+                        or (kind == "short black" and me and 101 <= t < 102) or (kind == "short opening into black" and 100 <= t < 102) or (kind in ("name and date", "name touching date") and 100 <= t < 110):
                     f = np.zeros((h, w), np.uint8)
                     if (kind == "name and date" and (101 <= t < 103 or (me and 103.5 <= t < 106))) \
                             or (kind == "name touching date" and (101 <= t < 104 or (me and 104 <= t < 106))):
@@ -471,6 +478,11 @@ class SharedPicture(unittest.TestCase):
         got = self.whole_way("short opening")
         self.assertAlmostEqual(got["start"], 84.0, delta=0.5)
         self.assertGreaterEqual(got["end"], 96.0)
+
+    def test_whole_way_a_short_opening_that_fades_to_black_is_kept(self):
+        got = self.whole_way("short opening into black")
+        self.assertAlmostEqual(got["start"], 84.0, delta=0.5)
+        self.assertAlmostEqual(got["end"], 102.0, delta=0.3)
 
     def test_whole_way_a_short_opening_that_runs_into_the_story_gets_no_marker(self):
         self.assertIsNone(self.whole_way("short opening into story"))

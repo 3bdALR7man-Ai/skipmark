@@ -254,9 +254,12 @@ def story(tape, t):
 
 def scene_between(tape, start, end, gaps=(), least=6):
     """First second of a scene between the credits, after the first name, or None: `least` seconds of picture without any text.
-    gaps: where the first detector saw no credits either. One weak reading does not matter there."""
+    One weak reading does not matter in `gaps`, where the first detector saw no credits either, and after the last roll of names,
+    where only a last scene and the logo of a maker can follow."""
     span = range(int(start), int(end))
     first = next((t for t in span if steady(tape, t)), None)
+    text = [t for t in span if tape.at(t)[0] >= FAINT]
+    rolled = text[-ROLL] if len(text) >= ROLL else span.start
     run = miss = 0
     for t in span if first is None else range(first, int(end)):
         if first is None or steady(tape, t):
@@ -267,7 +270,7 @@ def scene_between(tape, start, end, gaps=(), least=6):
                 return float(t - least - miss + 1)
         elif run:
             miss += 1
-            if miss > any(a <= t < b for a, b in gaps):
+            if miss > (t >= rolled or any(a <= t < b for a, b in gaps)):
                 run = miss = 0
     return None
 
