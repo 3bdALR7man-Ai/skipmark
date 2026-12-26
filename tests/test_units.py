@@ -184,6 +184,9 @@ class MusicAndCards(unittest.TestCase):
         self.assertIsNone(self.answer({t: (0, 0.3, 0.0) for t in range(850, 860)}, music))
         self.assertIsNone(self.answer({t: sign for t in range(850, 854)}, music))
         self.assertIsNone(self.answer({t: sign for t in (850, 851, 880, 881)}, music))
+        self.assertIsNone(self.answer({t: sign for t in (850, 851, 855, 856, 861, 862)}, music))
+        self.assertIsNone(self.answer({t: self.TEXT for t in (850, 851, 852)}, music))
+        self.assertIsNone(self.answer({**{t: (0, 0.3, 0.0) for t in range(830, 839)}, **{t: sign for t in range(840, 847)}}, music))
 
     def test_a_scene_between_the_credits_is_not_skipped(self):
         got = self.answer({t: self.TEXT for t in [*range(930, 970), *range(980, 1000)]}, [], [(930.0, 968.0), (980.0, 1000.0)])
@@ -200,6 +203,23 @@ class MusicAndCards(unittest.TestCase):
         for first in (918, 920):
             got = self.answer({**roll, **{t: self.TEXT for t in range(first, 922)}}, [(930.0, 1000.0, 0.9)], [(930.0, 1000.0)])
             self.assertEqual((got["start"], got["end"]), (930.0, 1000.0), first)
+
+        got = self.answer({**roll, **{t: self.TEXT for t in range(918, 922)}}, [], [(918.0, 1000.0)])      # the first detector took it too
+        self.assertEqual((got["start"], got["end"]), (930.0, 1000.0))
+        got = self.answer({t: self.TEXT for t in [930, 931, *range(940, 946), *range(954, 1000)]}, [], [(930.0, 1000.0)])
+        self.assertEqual((got["start"], got["end"]), (954.0, 1000.0))
+
+    def test_a_weak_reading_inside_the_credits_is_no_scene(self):
+        for cells in (credits.FAINT, credits.CARD + 10):
+            special = {**{t: self.TEXT for t in [*range(930, 950), *range(957, 1000)]}, 953: (cells, 0.9, 0.0)}
+            got = self.answer(special, [], [(930.0, 1000.0)])
+            self.assertEqual((got["start"], got["end"]), (930.0, 1000.0))
+
+    def test_the_first_detector_starts_late(self):
+        got = self.answer({t: self.TEXT for t in [*range(930, 950), *range(956, 1000)]}, [], [(948.0, 1000.0)])
+        self.assertEqual((got["start"], got["end"]), (930.0, 950.0))
+        got = self.answer({t: self.TEXT for t in [*range(930, 950), *range(960, 1000)]}, [], [(960.0, 1000.0)])
+        self.assertEqual((got["start"], got["end"]), (930.0, 950.0))
 
     def test_one_name_and_a_long_pause(self):
         got = self.answer({t: self.TEXT for t in [930, 931, *range(938, 1000)]}, [], [(930.0, 1000.0)])
@@ -400,15 +420,15 @@ class SharedPicture(unittest.TestCase):
         import media
         dates = {"date": (102, 105, 110), "early date": (101, 105, 110), "date in long black": (102, 105, 127)}
 
-        begin = 84 if kind == "short opening" else 60
+        begin = 84 if kind.startswith("short opening") else 60
 
         def video(path, start, length, fps, w, h, gray=False, bars=False):
             for k in range(int(round(length * fps))):
                 t = start + k / fps + 1e-6
                 me = path == "x.mkv"
-                if begin <= t < {"early story": 99, "short black": 99, "own shot": 96, "music over story": 96, "long music over story": 92, "short opening": 95}.get(kind, 100):
+                if begin <= t < {"early story": 99, "short black": 99, "own shot": 96, "music over story": 96, "long music over story": 92, "short opening": 95, "short opening into story": 95}.get(kind, 100):
                     seed = int(t * 2)
-                elif (kind == "early story" and 99 <= t < 104) or (kind == "short black" and t >= 99 and not (me and 101 <= t < 102)):
+                elif (kind == "early story" and 99 <= t < 104) or (kind == "short opening into story" and t >= 95) or (kind == "short black" and t >= 99 and not (me and 101 <= t < 102)):
                     seed = zlib.crc32(path.encode())
                 elif (kind == "common again" and 104 <= t < 108) or (kind == "own shot" and 101 <= t < 108):
                     seed = int(t * 2)
@@ -451,6 +471,9 @@ class SharedPicture(unittest.TestCase):
         got = self.whole_way("short opening")
         self.assertAlmostEqual(got["start"], 84.0, delta=0.5)
         self.assertGreaterEqual(got["end"], 96.0)
+
+    def test_whole_way_a_short_opening_that_runs_into_the_story_gets_no_marker(self):
+        self.assertIsNone(self.whole_way("short opening into story"))
 
     def test_whole_way_music_goes_on_for_many_seconds(self):
         self.assertAlmostEqual(self.whole_way("long music over story")["end"], 92.0, delta=0.5)

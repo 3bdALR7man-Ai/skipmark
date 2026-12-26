@@ -23,7 +23,7 @@ from media import duration_of
 from refine import opening_edge
 from shared import opening_last, opening_pairs, opening_start, own_picture, same_opening
 
-VERSION = 16                   # part of the cache key: raise it when results can change
+VERSION = 17                   # part of the cache key: raise it when results can change
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
 EPISODE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
 # "E01", "Ep 01", "Episode 1": no season in the name, so it comes from the folder ("Season 01", "S1").
@@ -158,9 +158,13 @@ def find_intro(path, dur, a, others):
         if w2 != "picture":
             t1, w1 = t2, "shared " + w2
     elif seen is not None and t1 > seen + 0.7 and own_picture(path, seen, t1):
-        t2, w2 = opening_edge(path, seen, "end", dur, exact=True, pairs=pairs)      # the music goes on over the first scene
-        if t2 - t0 >= 12:                      # a short opening with a last shot of its own keeps its marker
+        # The music goes on over the first scene, or the opening has a last shot of its own. The second one ends with the music.
+        clear = w1 in ("cut", "black") and abs(t1 - e) <= 0.7
+        t2, w2 = opening_edge(path, seen, "end", dur, exact=True, pairs=pairs)
+        if t2 - t0 >= 12 and (seen >= e - 10 or not clear):
             t1, w1 = t2, "own picture " + w2
+        elif not clear:
+            return None
     if t1 - t0 < 12:
         return None
     return {"start": round(float(t0), 3), "end": round(float(t1), 3), "confidence": "high" if share >= 0.6 else "medium",
@@ -327,4 +331,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    plex_credits.leave(main())

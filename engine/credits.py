@@ -32,6 +32,7 @@ BRIDGE = 12                      # seconds allowed between two cards
 CUT = 20                         # picture change (0-255) that counts as a hard cut
 MAX_CUTS = 2                     # more cuts than this between two texts: the earlier one is a sign in the story
 MAX_BACK = 600.0
+ROLL = 8                         # seconds: shorter text with a scene after it may be a sign in the story
 CHUNK = 20                       # seconds read at a time
 
 
@@ -251,8 +252,9 @@ def story(tape, t):
     return tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT
 
 
-def scene_between(tape, start, end, least=6):
-    """First second of a scene between the credits: `least` seconds of picture without any text, after the first name. Or None."""
+def scene_between(tape, start, end, gaps=(), least=6):
+    """First second of a scene between the credits, after the first name, or None: `least` seconds of picture without any text.
+    gaps: where the first detector saw no credits either. One weak reading does not matter there."""
     span = range(int(start), int(end))
     first = next((t for t in span if steady(tape, t)), None)
     run = miss = 0
@@ -263,9 +265,9 @@ def scene_between(tape, start, end, least=6):
             run += 1
             if run == least:
                 return float(t - least - miss + 1)
-        elif run:                                      # one weak reading does not end a scene
+        elif run:
             miss += 1
-            if miss > 1:
+            if miss > any(a <= t < b for a, b in gaps):
                 run = miss = 0
     return None
 
@@ -314,33 +316,40 @@ def refined_credits(path, dur, runs, me=None, near=()):
     if abs(card - start) > 1:
         method += "+cards"
 
-    def finish(card, method, end):
+    gaps = [(a[1], b[0]) for a, b in zip(base["segments"], base["segments"][1:])]
+
+    def finish(card, method, end, alone=False):
+        """alone: only the music speaks for this place, so without a shared picture it takes a real roll of names."""
         shared = closing_picture(path, dur, me, near, raw if raw is not None else start, card, logo) if me and len(near) >= 2 else None
-        if raw is None and shared is None and (card > music or not has_card(tape, min(start, card), music + 3)):
-            return None                                # the same music and nothing else: it may play under a scene
+        alone = alone and shared is None
+        if raw is None and alone and card > music:
+            return None
         t, why = snap(path, card, "start", dur) if shared is None else (shared, "shared picture")
         if end - t < 3 and has_card(tape, t, t + 20):
             end = dur
-        scene = scene_between(tape, t, end)
-        while scene is not None and scene - t < 3:     # a sign, or one name before a long pause: go on to the next card
-            after = next((x for x in range(int(scene), int(end)) if steady(tape, x)), None)
+        parts = []
+        while True:                                    # a sign, or one name before a long pause: go on to the next card
+            scene = scene_between(tape, t, end, gaps)
+            stop = real_end(tape, t, end, dur) if scene is None else scene
+            parts.append((stop - t, t, stop, why))
+            after = None if scene is None or stop - t >= ROLL else next((x for x in range(int(scene), int(end)) if steady(tape, x)), None)
             if after is None:
-                return None
+                break
             t, why = snap(path, after, "start", dur)
             t = max(t, scene)
-            scene = scene_between(tape, t, end)
-        end = real_end(tape, t, end, dur) if scene is None else scene
-        if end - t < 3:
+        length, t, stop, why = max(parts, key=lambda p: p[0])
+        if length < (ROLL if alone else 3):
             return None                                # a card of a moment with the story going on after it
+        if alone:                                      # the same music may play under a scene with a sign or two
+            span = range(int(t), int(stop))
+            names = sum(steady(tape, x) for x in span)
+            if names < ROLL or sum(steady(tape, x) or tape.at(x)[1] <= CARD_ENT for x in span) < 0.6 * len(span):
+                return None
         agree = any(abs(r[0] - t) <= 20 or r[0] <= t <= r[1] for r in runs)
-        return {"start": round(float(t), 3), "end": round(float(end), 3), "confidence": "high" if agree and raw is not None else "medium",
+        return {"start": round(float(t), 3), "end": round(float(stop), 3),
+                "confidence": "high" if agree and raw is not None and len(parts) == 1 else "medium",
                 "method": f"{method}+{why}", "plex_style": raw}
 
     later = follow_music(tape, card, runs) if raw is not None else card
-    got = (later > card and finish(later, method + "+music", dur)) or finish(card, method, end)
-    if raw is not None and card < raw - 1:
-        # The walk back can end at a sign in the story. Credits the first detector saw there itself are no sign.
-        seen = got is not None and any(a < got["end"] and b > got["start"] for a, b in base["segments"][:-1])
-        if got is None or (got["end"] <= raw + 3 and not seen):
-            got = finish(float(raw), "picture", end) or got
-    return got
+    got = (later > card and finish(later, method + "+music", dur, alone=True)) or finish(card, method, end, alone=raw is None)
+    return got or (finish(float(raw), "picture", end) if raw is not None and card < raw - 1 else None)

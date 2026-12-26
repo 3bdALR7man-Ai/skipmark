@@ -247,6 +247,17 @@ def detect(path, dur=None):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def leave(code):
+    """End the program at once. The graphics driver can hang while Python cleans up after itself."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream:                        # the hidden engine has none
+                stream.flush()
+        except (OSError, ValueError):
+            pass
+    os._exit(code or 0)
+
+
 if __name__ == "__main__":
     for video in sys.argv[1:]:
         print(json.dumps({"file": video, **detect(video)}, ensure_ascii=False))
