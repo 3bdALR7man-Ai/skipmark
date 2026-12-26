@@ -241,6 +241,26 @@ class MusicAndCards(unittest.TestCase):
             self.assertEqual((got["start"], got["end"]), (930.0, 992.0))
             got = self.answer({**{t: self.TEXT for t in [*range(930, 985), *range(996, 1000)]}, 990: weak}, [], [(930.0, 1000.0)])      # a logo after it
             self.assertEqual((got["start"], got["end"]), (930.0, 985.0))
+            for first in (994, 995, 996):                                    # a short last scene
+                got = self.answer({**{t: self.TEXT for t in range(930, first)}, 997: weak}, [], [(930.0, 1000.0)])
+                self.assertEqual((got["start"], got["end"]), (930.0, float(first)))
+            got = self.answer({**{t: self.TEXT for t in [*range(930, 984), *range(992, 1000)]}, 988: weak}, [], [(930.0, 1000.0)])      # a long logo
+            self.assertEqual((got["start"], got["end"]), (930.0, 984.0))
+
+    def test_names_that_are_hard_to_read_stay_credits(self):
+        for cells in (credits.CARD - 1, credits.CARD + 10):
+            weak = (cells, 0.9, 0.0)
+            for clear, faint in ((range(970, 972), range(974, 1000, 6)), (range(930, 954), range(956, 1000, 6)),
+                                 (range(930, 950), range(952, 1000, 4)), (range(930, 970), range(972, 1000, 4))):
+                got = self.answer({**{t: self.TEXT for t in clear}, **dict.fromkeys(faint, weak)}, [], [(float(clear[0]), 1000.0)])
+                self.assertEqual(got["start"], float(clear[0]))
+                self.assertGreaterEqual(got["end"], 988.0)                   # at most the last seconds are left out
+
+    def test_a_pause_near_the_end_of_the_names(self):
+        for weak in ((credits.FAINT, 0.9, 0.0), (credits.CARD - 1, 0.9, 0.0), (credits.CARD + 10, 0.9, 0.0), (0, 0.3, 0.0)):
+            for begin in (930, 980):
+                got = self.answer({**{t: self.TEXT for t in [*range(begin, 986), *range(993, 1000)]}, 989: weak}, [], [(float(begin), 1000.0)])
+                self.assertEqual((got["start"], got["end"]), (float(begin), 1000.0))
 
 
 class LastSeconds(unittest.TestCase):

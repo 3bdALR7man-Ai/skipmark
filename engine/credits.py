@@ -254,12 +254,9 @@ def story(tape, t):
 
 def scene_between(tape, start, end, gaps=(), least=6):
     """First second of a scene between the credits, after the first name, or None: `least` seconds of picture without any text.
-    One weak reading does not matter in `gaps`, where the first detector saw no credits either, and after the last roll of names,
-    where only a last scene and the logo of a maker can follow."""
+    One weak reading does not matter in `gaps`, where the first detector saw no credits either."""
     span = range(int(start), int(end))
     first = next((t for t in span if steady(tape, t)), None)
-    text = [t for t in span if tape.at(t)[0] >= FAINT]
-    rolled = text[-ROLL] if len(text) >= ROLL else span.start
     run = miss = 0
     for t in span if first is None else range(first, int(end)):
         if first is None or steady(tape, t):
@@ -270,14 +267,14 @@ def scene_between(tape, start, end, gaps=(), least=6):
                 return float(t - least - miss + 1)
         elif run:
             miss += 1
-            if miss > (t >= rolled or any(a <= t < b for a, b in gaps)):
+            if miss > any(a <= t < b for a, b in gaps):
                 run = miss = 0
     return None
 
 
 def real_end(tape, start, end, dur):
     """The first detector stretches credits that stop shortly before the end to the end of the file.
-    A last scene without any text there belongs to the story."""
+    A last scene without any text there belongs to the story, also when the logo of a maker follows it."""
     if end < dur - 1:
         return end
     tape.at(int(dur) - 1)
@@ -287,10 +284,26 @@ def real_end(tape, start, end, dur):
     last = max(have)
     while last > start and tape.at(last)[0] < FAINT and tape.at(last)[1] <= BLACK_ENT:      # the file closes with black
         last -= 1
-    t = last
-    while t >= start and story(tape, t):
-        t -= 1
-    return float(t + 1) if last - t >= 4 and t >= start else end
+
+    def scene(until):
+        """First second of the pictures without text that run up to `until`. One weak reading among them does not matter."""
+        t, miss = until, 0
+        while t >= start:
+            if not story(tape, t):
+                if miss or t == until or steady(tape, t) or not story(tape, t - 1):
+                    break
+                miss = 1
+            t -= 1
+        return t + 1
+
+    first = scene(last)
+    if last - first >= 3 and first > start:
+        return float(first)
+    logo = last
+    while logo > start and last - logo < 8 and not story(tape, logo):
+        logo -= 1
+    first = scene(logo)                                # longer here: animation between two names looks the same
+    return float(first) if logo < last and logo - first >= 7 and first > start else end
 
 
 def refined_credits(path, dur, runs, me=None, near=()):
