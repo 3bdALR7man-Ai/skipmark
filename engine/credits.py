@@ -252,6 +252,18 @@ def story(tape, t):
     return tape.at(t)[0] < FAINT and tape.at(t)[1] > CARD_ENT
 
 
+def written(tape, t):
+    """Text in two readings running, also when it is hard to read."""
+    return min(tape.at(t)[0], max(tape.at(t - 1)[0], tape.at(t + 1)[0])) >= FAINT
+
+
+def next_card(tape, start, end):
+    """First name after a scene, or None. Names that are never clear count from ROLL seconds on; less may be a sign in the story."""
+    clear = next((t for t in range(int(start), int(end)) if steady(tape, t)), None)
+    faint = [t for t in range(int(start), int(end) if clear is None else clear) if written(tape, t)]
+    return faint[0] if len(faint) >= ROLL else clear
+
+
 def first_scene(tape, start, end, dur, weak=1, least=6):
     """First second of a scene after the first name, or None: `least` seconds of picture without text, 4 when no text comes after it.
     `weak` readings in it may say something else (a flicker of text, a dim picture). A pause between two names can look the same.
@@ -259,14 +271,22 @@ def first_scene(tape, start, end, dur, weak=1, least=6):
     closing = end >= dur - 1
     if closing:                                        # up to the last picture that could be read, without the black that closes the file
         tape.at(int(dur) - 1)
-        end = max((t for t in tape.data if t >= dur - 5), default=int(end) - 1) + 1
+        end = max((t for t in tape.data if t >= dur - CHUNK), default=int(end) - 1) + 1
         while end - 1 > start and tape.at(end - 1)[0] < FAINT and tape.at(end - 1)[1] <= BLACK_ENT:
             end -= 1
     span = range(int(start), int(end))
     text = max((t for t in span if tape.at(t)[0] >= FAINT), default=-1)
+    begin, run = span.start, 0
+    for t in span:                                     # a picture before the first name is its background; plain cards may be unreadable names
+        run = 0 if story(tape, t) else run + 1
+        if written(tape, t) or run == ROLL:
+            begin = t
+            break
     first, misses = None, []
-    for t in range(next((t for t in span if steady(tape, t)), span.start), span.stop):
+    for t in range(begin, span.stop):
         if steady(tape, t):
+            if first is not None and t - first >= least:      # the weak reading was the last one of the scene
+                return float(first)
             first, misses = None, []
             continue
         if story(tape, t):
@@ -326,7 +346,7 @@ def refined_credits(path, dur, runs, me=None, near=()):
                 scene = first_scene(tape, t, end, dur, weak)
                 stop = end if scene is None else scene
                 parts.append((stop - t, t, stop, why))
-                after = None if scene is None or stop - t >= ROLL else next((x for x in range(int(scene), int(end)) if steady(tape, x)), None)
+                after = None if scene is None or stop - t >= ROLL else next_card(tape, scene, end)
                 if after is None:
                     break
                 t, why = snap(path, after, "start", dur)

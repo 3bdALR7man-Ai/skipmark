@@ -286,6 +286,29 @@ class MusicAndCards(unittest.TestCase):
                 got = self.answer(special, [], segments)
                 self.assertEqual((got["start"], got["end"]), want)
 
+    def test_the_last_second_of_a_scene_may_be_the_weak_one(self):
+        for weak in ((credits.FAINT, 0.9, 0.0), (credits.CARD - 1, 0.9, 0.0), (0, 0.3, 0.0)):
+            for logo in (996, 988):
+                special = {**{t: self.TEXT for t in [*range(930, logo - 6), *range(logo, 1000)]}, logo - 1: weak}
+                got = self.answer(special, [], [(930.0, 1000.0)])
+                self.assertEqual((got["start"], got["end"]), (930.0, logo - 6.0), (weak, logo))
+
+    def test_a_scene_after_names_that_are_never_clear_is_not_skipped(self):
+        for cells in (0, credits.FAINT, 12, credits.CARD - 1, credits.CARD):
+            weak = (cells, 0.3, 0.0)                                         # plain cards; only the logo after the scene is easy to read
+            for begin, scene, logo in ((978, 986, 994), (930, 982, 996)):
+                special = {**dict.fromkeys(range(begin, scene), weak), **{t: self.TEXT for t in range(logo, 1000)}}
+                got = self.answer(special, [], [(float(begin), 1000.0)])
+                self.assertEqual((got["start"], got["end"]), (float(begin), float(scene)), cells)
+        for cells in (12, credits.CARD - 1, credits.CARD):                   # one short card, a pause, then the names
+            special = dict.fromkeys([930, 931, *range(938, 1000)], (cells, 0.3, 0.0))
+            got = self.answer(special, [], [(930.0, 1000.0)])
+            self.assertEqual((got["start"], got["end"]), (938.0, 1000.0), cells)
+            for logo in (996, 998):                                          # a scene and a clear logo after them do not take the marker
+                special = {**dict.fromkeys([930, 931, *range(938, 982)], (cells, 0.3, 0.0)), **{t: self.TEXT for t in range(logo, 1000)}}
+                got = self.answer(special, [], [(930.0, 1000.0)])
+                self.assertEqual((got["start"], got["end"]), (938.0, 982.0), (cells, logo))
+
     def test_a_weak_reading_after_the_names_does_not_cost_the_marker(self):
         music = [(960.0, 1000.0, 0.9)]
         for weak in self.WEAK:
@@ -324,6 +347,9 @@ class LastSeconds(unittest.TestCase):
         self.assertIsNone(credits.first_scene(self.tape(2000), 900, 1000.0, 1000.0))          # credits to the very end
         self.assertIsNone(credits.first_scene(self.tape(985), 900, 970.0, 1000.0))            # the end was found already
         self.assertEqual(credits.first_scene(self.tape(955), 900, 1000.0, 1000.0), 955.0)     # a long last scene
+        cut = self.tape(994)                                                                  # no pictures after 994: that is no scene
+        cut.data = dict.fromkeys(range(980, 994), 0)
+        self.assertIsNone(credits.first_scene(cut, 900, 1000.0, 1000.0))
         closing = self.tape(985)
         seen = closing.at
         closing.at = lambda t: (0, 0.0, 0.0) if t >= 998 else seen(t)
